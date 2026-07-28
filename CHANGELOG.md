@@ -2,7 +2,40 @@
 
 ## Unreleased
 
-- Sanitize public test/documentation examples by removing a personal-name fixture and a private organization logo reference.
+- Nothing yet.
+
+## 1.0.0 - 2026-07-27
+
+Mann_Memory is promoted to 1.0.0 after the v2 reasoning-memory rollout and a successful managed-profile deployment across local Hermes profiles and a reachable Talk-bot host.
+
+### Updated in 1.0.0
+
+- Promote package, plugin, and lock metadata to `1.0.0`.
+- Sanitize public test/documentation examples by removing personal/private fixture references.
+- Correct plugin manifest version metadata so Hermes profile deployments report the same provider version as the Python package.
+- Document the current profile-safe install paths and managed-profile rollout pattern.
+
+### Reasoning-memory features
+
+- Add Phase 1 structured, evidence-backed conclusion metadata without a breaking schema migration.
+- Add certainty/reasoning labels (`unspecified`, `explicit`, `deductive`, `inductive`, `abductive`), normalized premise references, support summaries, caveats, supersession links, extraction methods, and review-required flags for graph conclusions.
+- Extend `mann_memory_graph add_conclusion` and CLI `hermes mann_memory conclusion ...` to write the new metadata safely.
+- Mark deterministic dream conclusions as inductive, review-required, and premise-linked to source message IDs.
+- Add Phase 2 deterministic conclusion extraction with `mann_memory_graph extract_conclusions` and CLI `hermes mann_memory extract`, including namespace/session/peer filters, limit control, dry-run preview, duplicate protection, and regression coverage.
+- Add Phase 3 read-only evidence-backed context assembly with `mann_memory_graph reason_context` and CLI `hermes mann_memory reason QUERY`; ranked results include `what_we_know`, `why`, `caveats`, evidence references, durable memories, messages, and turns without mutating usage timestamps.
+- Add Phase 4 conservative review-queue triage with `mann_memory_graph triage_review_queue` and CLI `hermes mann_memory triage --dry-run|--apply`.
+- Triage rejects duplicate/noisy/stale proposals, promotes only high-confidence safe explicit/deductive-looking proposals to durable memories plus evidence-backed conclusions, and keeps inductive/abductive proposals pending with review-required metadata.
+
+### Maintenance, portability, and operator control
+
+- Keep conservative `cleanup_hygiene` maintenance for review queues and duplicate active-memory archiving.
+- Preserve durable-memory inspection/control through `mann_memory_manage` and CLI `hermes mann_memory memories ...`.
+- Preserve JSONL export/import, consistent SQLite backup/restore, schema migration history, dry-run import conflict previews, and one-command export-backup bundles through `mann_memory_portability`.
+- Preserve local-first operation with SQLite/FTS5, namespace isolation, review workflow, Memory Guard quarantine, graph context, and opportunistic self-maintenance.
+
+### Tests
+
+- Add/maintain regression coverage for reasoning metadata storage and sanitization, extraction dry-run/duplicate behavior, read-only reason-context ranking/evidence/caveats, triage dry-run/apply behavior, promoted memory/conclusion outputs, kept-review proposals, namespace isolation, cleanup hygiene, memory management, and portability operations.
 
 ## 0.1.8 - 2026-06-23
 

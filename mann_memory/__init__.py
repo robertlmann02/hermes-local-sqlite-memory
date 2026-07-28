@@ -38,10 +38,13 @@ except ModuleNotFoundError:  # Allow standalone tests/package imports outside He
 
 logger = logging.getLogger(__name__)
 
-__version__ = "0.1.8"
+__version__ = "1.0.0"
 
 # Namespaces are intentionally user-defined; values are sanitized by _safe_namespace.
 _ALLOWED_TYPES = {"fact", "preference", "decision", "project", "infrastructure", "handoff", "identity", "other"}
+_ALLOWED_CERTAINTIES = {"unspecified", "explicit", "deductive", "inductive", "abductive"}
+_ALLOWED_PREMISE_TYPES = {"message", "memory", "conclusion", "turn", "proposal", "session", "peer"}
+_ALLOWED_EXTRACTION_METHODS = {"unspecified", "deterministic", "llm", "manual", "dream_cycle", "imported"}
 _DEFAULT_NAMESPACE = "default"
 _MAX_CONTEXT_RESULTS = 8
 _SCHEMA_VERSION = 1
@@ -72,6 +75,223 @@ def _safe_namespace(namespace: Any) -> str:
 def _safe_type(memory_type: Any) -> str:
     mt = _clean_text(memory_type or "fact", 64).lower().replace("-", "_")
     return mt if mt in _ALLOWED_TYPES else "other"
+
+
+def _safe_certainty(certainty: Any) -> str:
+    value = _clean_text(certainty or "unspecified", 64).lower().replace("-", "_")
+    return value if value in _ALLOWED_CERTAINTIES else "unspecified"
+
+
+def _safe_extraction_method(method: Any) -> str:
+    value = _clean_text(method or "unspecified", 64).lower().replace("-", "_")
+    return value if value in _ALLOWED_EXTRACTION_METHODS else "unspecified"
+
+
+def _normalize_premises(premises: Any) -> list[dict]:
+    """Normalize evidence/premise references for reasoned conclusions.
+
+    Phase 1 keeps the physical schema stable by storing reasoning fields in the
+    existing metadata JSON column.  Premises are intentionally small, auditable
+    pointers into existing rows rather than copied transcript blobs.
+    """
+    if isinstance(premises, str):
+        try:
+            premises = json.loads(premises)
+        except Exception:
+            premises = []
+    if not isinstance(premises, list):
+        return []
+    normalized: list[dict] = []
+    for item in premises[:20]:
+        if not isinstance(item, dict):
+            continue
+        ptype = _clean_text(item.get("type", ""), 32).lower().replace("-", "_")
+        pid = _clean_text(item.get("id", ""), 160)
+        if ptype not in _ALLOWED_PREMISE_TYPES or not pid:
+            continue
+        premise = {"type": ptype, "id": pid}
+        quote = _clean_text(item.get("quote", ""), 240)
+        if quote:
+            premise["quote"] = quote
+        normalized.append(premise)
+    return normalized
+
+
+def _normalize_conclusion_metadata(
+    metadata: Optional[dict], *, certainty: Any = "", premises: Any = None,
+    support_summary: Any = "", caveats: Any = "", supersedes: Any = "",
+    extraction_method: Any = "", review_required: Any = None,
+) -> dict:
+    meta = dict(metadata or {})
+    certainty_value = _safe_certainty(certainty or meta.get("certainty") or meta.get("reasoning_type") or "unspecified")
+    meta["certainty"] = certainty_value
+    # Alias kept for callers that ask for reasoning_type rather than certainty.
+    meta["reasoning_type"] = certainty_value
+    meta["premises"] = _normalize_premises(premises if premises is not None else meta.get("premises", []))
+
+    summary = _clean_text(support_summary or meta.get("support_summary", ""), 500)
+    if summary:
+        meta["support_summary"] = summary
+    caveat_text = _clean_text(caveats or meta.get("caveats", ""), 500)
+    if caveat_text:
+        meta["caveats"] = caveat_text
+    supersedes_id = _clean_text(supersedes or meta.get("supersedes", ""), 160)
+    if supersedes_id:
+        meta["supersedes"] = supersedes_id
+    method = _safe_extraction_method(extraction_method or meta.get("extraction_method", "unspecified"))
+    meta["extraction_method"] = method
+    if review_required is not None:
+        meta["review_required"] = bool(review_required)
+    elif "review_required" in meta:
+        meta["review_required"] = bool(meta["review_required"])
+    return meta
+
+
+def _loads_json_dict(raw: Any) -> dict:
+    if isinstance(raw, dict):
+        return dict(raw)
+    if not raw:
+        return {}
+    try:
+        parsed = json.loads(raw)
+        return parsed if isinstance(parsed, dict) else {}
+    except Exception:
+        return {}
+
+
+def _reason_rank(certainty: str, confidence: float = 0.0, review_required: bool = False) -> float:
+    base = {
+        "explicit": 100.0,
+        "deductive": 82.0,
+        "unspecified": 50.0,
+        "inductive": 35.0,
+        "abductive": 25.0,
+    }.get(_safe_certainty(certainty), 40.0)
+    if review_required:
+        base -= 8.0
+    return base + max(0.0, min(float(confidence or 0.0), 1.0)) * 10.0
+
+
+def _format_reasoned_item(row: Dict[str, Any]) -> dict:
+    metadata = _loads_json_dict(row.get("metadata"))
+    certainty = _safe_certainty(metadata.get("certainty") or metadata.get("reasoning_type") or "unspecified")
+    review_required = bool(metadata.get("review_required", False))
+    evidence = _normalize_premises(metadata.get("premises", []))
+    return {
+        "id": row.get("id", ""),
+        "content": row.get("content", ""),
+        "certainty": certainty,
+        "confidence": float(row.get("confidence") or 0.0),
+        "review_required": review_required,
+        "rank": round(_reason_rank(certainty, float(row.get("confidence") or 0.0), review_required), 3),
+        "support_summary": metadata.get("support_summary", ""),
+        "caveats": metadata.get("caveats", ""),
+        "evidence": evidence,
+        "source": metadata.get("source", ""),
+        "extraction_method": metadata.get("extraction_method", ""),
+        "created_at": row.get("created_at", ""),
+        "scope": row.get("scope", ""),
+    }
+
+
+def _sentence_case(text: str) -> str:
+    text = _clean_text(text, 500).strip(" .;:-")
+    if not text:
+        return ""
+    return text[0].upper() + text[1:]
+
+
+def _ensure_sentence(text: str) -> str:
+    text = _sentence_case(text)
+    if text and text[-1] not in ".!?":
+        text += "."
+    return text
+
+
+def _user_statement_to_third_person(verb: str, body: str) -> str:
+    body = _clean_text(body, 420).strip(" .")
+    body = re.sub(r"^(?:that\s+)", "", body, flags=re.I)
+    return _ensure_sentence(f"The user {verb} {body}")
+
+
+def _extract_reasoned_conclusions_from_message(message: Dict[str, Any]) -> list[dict]:
+    """Conservatively extract explicit/deductive conclusions from one message.
+
+    This is intentionally narrow and deterministic. It only captures direct user
+    statements or a simple modus-ponens shape from a single message. Inductive or
+    abductive guesses are left for the review queue/dream workflow.
+    """
+    if (message.get("role") or "") != "user":
+        return []
+    content = _clean_text(message.get("content") or "", 2000)
+    if not content or _noise_regex().search(content):
+        return []
+    premise = {"type": "message", "id": message.get("id", ""), "quote": content}
+    session_id = message.get("session_id", "") or ""
+    peer_id = message.get("peer_id", "") or ""
+    extracted: list[dict] = []
+    seen: set[str] = set()
+
+    explicit_patterns = [
+        (re.compile(r"\bI\s+prefer\s+(.{8,220}?)(?:[.!?]|$)", re.I), "prefers"),
+        (re.compile(r"\bI\s+need\s+(.{8,220}?)(?:[.!?]|$)", re.I), "needs"),
+        (re.compile(r"\bI\s+want\s+(.{8,220}?)(?:[.!?]|$)", re.I), "wants"),
+        (re.compile(r"\bI\s+use\s+(.{8,220}?)(?:[.!?]|$)", re.I), "uses"),
+        (re.compile(r"\bRemember this[:\s]+(.{8,240}?)(?:[.!?]|$)", re.I), "stated"),
+        (re.compile(r"\bPlease remember[:\s]+(.{8,240}?)(?:[.!?]|$)", re.I), "stated"),
+        (re.compile(r"\bWe\s+decided\s+(?:to\s+)?(.{8,220}?)(?:[.!?]|$)", re.I), "decided to"),
+        (re.compile(r"\bMy\s+([A-Za-z][A-Za-z0-9_ -]{2,60})\s+is\s+(.{3,180}?)(?:[.!?]|$)", re.I), "my_is"),
+    ]
+    for pattern, verb in explicit_patterns:
+        for match in pattern.finditer(content):
+            if verb == "my_is":
+                statement = _ensure_sentence(f"The user's {match.group(1).strip()} is {match.group(2).strip()}")
+            elif verb == "stated":
+                statement = _ensure_sentence(match.group(1))
+            else:
+                statement = _user_statement_to_third_person(verb, match.group(1))
+            key = statement.lower()
+            if len(statement) < 16 or key in seen:
+                continue
+            seen.add(key)
+            extracted.append({
+                "content": statement,
+                "certainty": "explicit",
+                "confidence": 0.86,
+                "scope": "peer" if peer_id else "workspace",
+                "session_id": session_id,
+                "peer_id": peer_id,
+                "premises": [premise],
+                "support_summary": "The user directly stated this in a message.",
+                "caveats": "Deterministic extraction; preserve the source message as the authority if wording matters.",
+                "review_required": False,
+            })
+
+    # Conservative one-message modus ponens: If A, then B. A. => B.
+    for match in re.finditer(r"\bIf\s+(.{3,160}?),\s*then\s+(.{3,180}?)\.\s*\1\.", content, flags=re.I):
+        antecedent = _clean_text(match.group(1), 160)
+        consequent = _clean_text(match.group(2), 180)
+        subject_match = re.match(r"(.+?)\s+(?:is|are|has|have|uses|needs|requires)\b", antecedent, flags=re.I)
+        if subject_match and re.match(r"it\s+", consequent, flags=re.I):
+            consequent = re.sub(r"^it\s+", f"{subject_match.group(1)} ", consequent, flags=re.I)
+        conclusion = _ensure_sentence(consequent)
+        key = conclusion.lower()
+        if len(conclusion) < 8 or key in seen:
+            continue
+        seen.add(key)
+        extracted.append({
+            "content": conclusion,
+            "certainty": "deductive",
+            "confidence": 0.78,
+            "scope": "peer" if peer_id else "workspace",
+            "session_id": session_id,
+            "peer_id": peer_id,
+            "premises": [premise],
+            "support_summary": "Deterministic modus-ponens extraction from one user message.",
+            "caveats": "Only as reliable as the source premise wording; review before promoting to a durable fact.",
+            "review_required": True,
+        })
+    return extracted[:5]
 
 
 def _json_result(**kwargs) -> str:
@@ -800,7 +1020,7 @@ class _Store:
         return self.get_memory(memory_id) or {}
 
     def search_memories(self, query: str, namespace: str = _DEFAULT_NAMESPACE, limit: int = 8,
-                        include_archived: bool = False) -> List[dict]:
+                        include_archived: bool = False, update_usage: bool = True) -> List[dict]:
         query = _clean_text(query, 500)
         namespace = _safe_namespace(namespace)
         limit = max(1, min(int(limit or 8), 25))
@@ -832,7 +1052,7 @@ class _Store:
                     (namespace, f"%{query}%", limit),
                 ).fetchall()
             ids = [r["id"] for r in rows]
-            if ids:
+            if update_usage and ids:
                 conn.executemany("UPDATE memories SET last_used_at = ? WHERE id = ?", [(_now(), i) for i in ids])
         return [dict(r) for r in rows]
 
@@ -979,7 +1199,9 @@ class _Store:
 
     def add_conclusion(self, content: str, namespace: str = _DEFAULT_NAMESPACE, session_id: str = "",
                        peer_id: str = "", scope: str = "workspace", confidence: float = 0.7,
-                       metadata: Optional[dict] = None) -> dict:
+                       metadata: Optional[dict] = None, *, certainty: Any = "", premises: Any = None,
+                       support_summary: Any = "", caveats: Any = "", supersedes: Any = "",
+                       extraction_method: Any = "", review_required: Any = None) -> dict:
         content = _clean_text(content, 4000)
         if not content:
             raise ValueError("conclusion content is required")
@@ -987,6 +1209,16 @@ class _Store:
         scope = _clean_text(scope or "workspace", 64)
         if scope not in {"workspace", "peer", "session", "message"}:
             scope = "workspace"
+        metadata = _normalize_conclusion_metadata(
+            metadata,
+            certainty=certainty,
+            premises=premises,
+            support_summary=support_summary,
+            caveats=caveats,
+            supersedes=supersedes,
+            extraction_method=extraction_method,
+            review_required=review_required,
+        )
         cid = f"con_{uuid.uuid4().hex[:12]}"
         ts = _now()
         with self._lock, self._connect() as conn:
@@ -994,7 +1226,7 @@ class _Store:
                 """INSERT INTO conclusions(id, namespace, session_id, peer_id, scope, content, confidence, status, created_at, updated_at, metadata)
                    VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?)""",
                 (cid, namespace, _clean_text(session_id, 160), _clean_text(peer_id, 120), scope, content,
-                 float(confidence), ts, ts, json.dumps(metadata or {}, ensure_ascii=False)),
+                 float(confidence), ts, ts, json.dumps(metadata, ensure_ascii=False, sort_keys=True)),
             )
             conn.execute(
                 "INSERT INTO conclusions_fts(id, namespace, session_id, peer_id, scope, content) VALUES (?, ?, ?, ?, ?, ?)",
@@ -1043,6 +1275,75 @@ class _Store:
                     (namespace, f"%{query}%", limit),
                 ).fetchall()
         return [dict(r) for r in rows]
+
+    def extract_conclusions(self, namespace: str = _DEFAULT_NAMESPACE, session_id: str = "",
+                            peer_id: str = "", limit: int = 24, dry_run: bool = False) -> dict:
+        """Phase 2 deterministic extractor for explicit/deductive conclusions.
+
+        Stores only narrow explicit user statements and simple one-message
+        deductive claims. Inductive/abductive inference remains outside this path.
+        """
+        namespace = _safe_namespace(namespace)
+        session_id = _clean_text(session_id or "", 160)
+        peer_id = _clean_text(peer_id or "", 120)
+        limit = max(1, min(int(limit or 24), 100))
+        where = ["namespace = ?"]
+        params: list[Any] = [namespace]
+        if session_id:
+            where.append("session_id = ?")
+            params.append(session_id)
+        if peer_id:
+            where.append("peer_id = ?")
+            params.append(peer_id)
+        sql = f"SELECT * FROM messages WHERE {' AND '.join(where)} ORDER BY created_at DESC LIMIT ?"
+        params.append(limit)
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(sql, params).fetchall()
+        rows = list(reversed(rows))
+        proposals: list[dict] = []
+        seen: set[str] = set()
+        for row in rows:
+            for proposal in _extract_reasoned_conclusions_from_message(dict(row)):
+                key = proposal["content"].lower()
+                if key in seen:
+                    continue
+                seen.add(key)
+                proposals.append(proposal)
+
+        created: list[dict] = []
+        skipped_duplicates = 0
+        if not dry_run:
+            for proposal in proposals:
+                with self._lock, self._connect() as conn:
+                    existing = conn.execute(
+                        """SELECT id FROM conclusions
+                           WHERE namespace = ? AND status != 'deleted' AND content = ? LIMIT 1""",
+                        (namespace, proposal["content"]),
+                    ).fetchone()
+                if existing:
+                    skipped_duplicates += 1
+                    continue
+                created.append(self.add_conclusion(
+                    proposal["content"], namespace=namespace,
+                    session_id=proposal.get("session_id", ""), peer_id=proposal.get("peer_id", ""),
+                    scope=proposal.get("scope", "workspace"), confidence=proposal.get("confidence", 0.75),
+                    certainty=proposal.get("certainty", "explicit"), premises=proposal.get("premises", []),
+                    support_summary=proposal.get("support_summary", ""), caveats=proposal.get("caveats", ""),
+                    extraction_method="deterministic", review_required=proposal.get("review_required", False),
+                    metadata={"source": "extract_conclusions", "extractor_version": "phase2_v0"},
+                ))
+        return {
+            "namespace": namespace,
+            "session_id": session_id,
+            "peer_id": peer_id,
+            "inspected_messages": len(rows),
+            "proposed_conclusions": len(proposals),
+            "created_conclusions": len(created),
+            "skipped_duplicates": skipped_duplicates,
+            "dry_run": bool(dry_run),
+            "proposals": proposals,
+            "conclusions": created,
+        }
 
     def build_representation(self, namespace: str = _DEFAULT_NAMESPACE, peer_id: str = "", kind: str = "peer_context", limit: int = 12) -> dict:
         namespace = _safe_namespace(namespace)
@@ -1093,6 +1394,47 @@ class _Store:
             "conclusions": self.search_conclusions(query, namespace=ns, limit=limit),
             "messages": self.search_messages(query, namespace=ns, limit=min(5, limit)),
             "turns": self.search_turns(query, namespace=ns, limit=min(5, limit)),
+        }
+
+    def reason_context(self, query: str, namespace: str = _DEFAULT_NAMESPACE, limit: int = 8) -> dict:
+        """Read-only evidence-backed context assembly for task prompts.
+
+        Unlike extract/dream, this method never writes. It ranks existing
+        conclusions by certainty/evidence, then includes supporting durable
+        memories and raw messages for auditability.
+        """
+        query = _clean_text(query, 500)
+        ns = _safe_namespace(namespace)
+        limit = max(1, min(int(limit or 8), 20))
+        conclusion_rows = self.search_conclusions(query, namespace=ns, limit=max(limit * 2, 8))
+        ranked = [_format_reasoned_item(row) for row in conclusion_rows]
+        ranked.sort(key=lambda item: (item["rank"], item["confidence"], item["created_at"]), reverse=True)
+        ranked = ranked[:limit]
+        memories = self.search_memories(query, namespace=ns, limit=limit, update_usage=False)
+        messages = self.search_messages(query, namespace=ns, limit=min(5, limit))
+        turns = self.search_turns(query, namespace=ns, limit=min(5, limit))
+        what_we_know = [item["content"] for item in ranked if item["certainty"] in {"explicit", "deductive"}]
+        if len(what_we_know) < limit:
+            what_we_know.extend(m["content"] for m in memories[: max(0, limit - len(what_we_know))])
+        why = [item["support_summary"] for item in ranked if item.get("support_summary")]
+        caveats = [item["caveats"] for item in ranked if item.get("caveats")]
+        caveats.extend(f"Review required: {item['content']}" for item in ranked if item.get("review_required"))
+        evidence = []
+        for item in ranked:
+            for premise in item.get("evidence", []):
+                evidence.append({"conclusion_id": item["id"], **premise})
+        return {
+            "namespace": ns,
+            "query": query,
+            "read_only": True,
+            "ranked_context": ranked,
+            "what_we_know": what_we_know[:limit],
+            "why": why[:limit],
+            "caveats": caveats[:limit],
+            "evidence": evidence[: max(limit * 2, 6)],
+            "memories": memories,
+            "messages": messages,
+            "turns": turns,
         }
 
     def dream_cycle(self, namespace: str = _DEFAULT_NAMESPACE, peer_id: str = "", limit: int = 24) -> dict:
@@ -1157,6 +1499,11 @@ class _Store:
                 created.append(self.add_conclusion(
                     conclusion_text, namespace=namespace, session_id=session_id, peer_id=peer_id,
                     scope="peer" if peer_id else "workspace", confidence=0.62,
+                    certainty="inductive",
+                    premises=[{"type": "message", "id": r["id"], "quote": _clean_text(r["content"], 180)} for r in dream_rows[-10:]],
+                    support_summary=f"Local deterministic dream pass found a repeated pattern across {len(dream_rows)} recent messages.",
+                    extraction_method="dream_cycle",
+                    review_required=True,
                     metadata={
                         "source": "dream_cycle",
                         "message_count": len(dream_rows),
@@ -1453,6 +1800,122 @@ class _Store:
         result["status"] = status
         return result
 
+    def triage_review_queue(self, namespace: str = _DEFAULT_NAMESPACE, limit: int = 50, dry_run: bool = True) -> dict:
+        """Triage pending proposals using conservative evidence/certainty rules."""
+        namespace = _safe_namespace(namespace)
+        limit = max(1, min(int(limit or 50), 200))
+        noise = _noise_regex()
+        with self._lock, self._connect() as conn:
+            active_rows = conn.execute(
+                "SELECT content FROM memories WHERE namespace = ? AND status = 'active'", (namespace,)
+            ).fetchall()
+            active_keys = {_memory_cleanup_key(r["content"] or "") for r in active_rows}
+            rows = conn.execute(
+                "SELECT * FROM review_queue WHERE namespace = ? AND status = 'pending' ORDER BY confidence DESC, created_at ASC LIMIT ?",
+                (namespace, limit),
+            ).fetchall()
+        seen_proposals: dict[str, str] = {}
+        decisions: list[dict] = []
+        promoted: list[str] = []
+        rejected: list[str] = []
+        kept_review: list[str] = []
+        created_memories: list[dict] = []
+        created_conclusions: list[dict] = []
+
+        for row_obj in rows:
+            row = dict(row_obj)
+            metadata = _loads_json_dict(row.get("metadata"))
+            guard = metadata.get("guard") if isinstance(metadata.get("guard"), dict) else {}
+            certainty = _safe_certainty(metadata.get("certainty") or metadata.get("reasoning_type") or "unspecified")
+            key = _memory_cleanup_key(row.get("content") or "")
+            cleanup_reason = _proposal_cleanup_reason(row, active_keys, seen_proposals, noise)
+            seen_proposals.setdefault(key, row["id"])
+            confidence = float(row.get("confidence") or 0.0)
+            evidence_role = (row.get("evidence") or "").split(":", 1)[0].strip().lower()
+            safe_guard = (not guard) or (float(guard.get("score", 0.0) or 0.0) < 0.5 and not guard.get("quarantine"))
+            explicitish = certainty in {"explicit", "deductive"} or evidence_role == "user" or row.get("content", "").lower().startswith(("the user ", "robert ", "mann "))
+            if cleanup_reason == "stale_task_fragment" and explicitish:
+                cleanup_reason = ""
+            if cleanup_reason:
+                action = "reject"
+                reason = cleanup_reason
+            elif certainty in {"inductive", "abductive"}:
+                action = "keep_review"
+                reason = f"{certainty}_requires_human_review"
+            elif confidence >= 0.65 and safe_guard and explicitish:
+                action = "promote"
+                reason = "safe_explicit_or_deductive_proposal"
+            else:
+                action = "keep_review"
+                reason = "insufficient_certainty_or_confidence"
+            decisions.append({
+                "id": row["id"], "action": action, "reason": reason,
+                "certainty": certainty, "confidence": confidence,
+                "content": row.get("content", ""), "proposed_type": row.get("proposed_type", ""),
+            })
+            if dry_run:
+                continue
+            ts = _now()
+            if action == "reject":
+                metadata["triage"] = {"action": action, "reason": reason, "at": ts}
+                with self._lock, self._connect() as conn:
+                    conn.execute(
+                        "UPDATE review_queue SET status = 'rejected', reviewed_at = ?, metadata = ? WHERE id = ?",
+                        (ts, json.dumps(metadata, ensure_ascii=False, sort_keys=True), row["id"]),
+                    )
+                rejected.append(row["id"])
+            elif action == "promote":
+                metadata["triage"] = {"action": action, "reason": reason, "at": ts}
+                with self._lock, self._connect() as conn:
+                    conn.execute(
+                        "UPDATE review_queue SET status = 'approved', reviewed_at = ?, metadata = ? WHERE id = ?",
+                        (ts, json.dumps(metadata, ensure_ascii=False, sort_keys=True), row["id"]),
+                    )
+                premises = metadata.get("premises") or []
+                if not premises and row.get("evidence"):
+                    premises = [{"type": "proposal", "id": row["id"], "quote": _clean_text(row.get("evidence", ""), 240)}]
+                mem = self.add_memory(
+                    row["content"], namespace=namespace, memory_type=row.get("proposed_type") or "fact",
+                    source="triage_review_queue", source_session=row.get("source_session") or "",
+                    confidence=confidence, importance=max(0.65, min(0.95, confidence)),
+                    metadata={"proposal_id": row["id"], "triage_reason": reason, "certainty": certainty},
+                )
+                conclusion = self.add_conclusion(
+                    row["content"], namespace=namespace, session_id=row.get("source_session") or "",
+                    scope="workspace", confidence=confidence,
+                    certainty=certainty if certainty in {"explicit", "deductive"} else "explicit",
+                    premises=premises,
+                    support_summary=f"Promoted from review queue by conservative triage: {reason}.",
+                    caveats="Triage promotes only high-confidence explicit/deductive-looking proposals; verify source if exact wording matters.",
+                    extraction_method="deterministic", review_required=(certainty == "deductive"),
+                    metadata={"proposal_id": row["id"], "source": "triage_review_queue", "triage_reason": reason},
+                )
+                promoted.append(row["id"])
+                created_memories.append(mem)
+                created_conclusions.append(conclusion)
+            else:
+                metadata["triage"] = {"action": action, "reason": reason, "at": ts, "review_required": True}
+                with self._lock, self._connect() as conn:
+                    conn.execute(
+                        "UPDATE review_queue SET metadata = ? WHERE id = ?",
+                        (json.dumps(metadata, ensure_ascii=False, sort_keys=True), row["id"]),
+                    )
+                kept_review.append(row["id"])
+        return {
+            "namespace": namespace,
+            "dry_run": bool(dry_run),
+            "inspected": len(rows),
+            "would_promote": sum(1 for d in decisions if d["action"] == "promote"),
+            "would_reject": sum(1 for d in decisions if d["action"] == "reject"),
+            "would_keep_review": sum(1 for d in decisions if d["action"] == "keep_review"),
+            "promoted": promoted,
+            "rejected": rejected,
+            "kept_review": kept_review,
+            "created_memories": created_memories,
+            "created_conclusions": created_conclusions,
+            "decisions": decisions,
+        }
+
     def counts(self) -> dict:
         with self._lock, self._connect() as conn:
             memories = conn.execute("SELECT namespace, status, count(*) c FROM memories GROUP BY namespace, status").fetchall()
@@ -1600,7 +2063,7 @@ LOCAL_MEMORY_HONCHO_SCHEMA = {
     "parameters": {
         "type": "object",
         "properties": {
-            "action": {"type": "string", "enum": ["upsert_peer", "upsert_session", "add_message", "add_conclusion", "build_representation", "dream", "cleanup", "cleanup_hygiene", "self_maintain", "context"]},
+            "action": {"type": "string", "enum": ["upsert_peer", "upsert_session", "add_message", "add_conclusion", "extract_conclusions", "triage_review_queue", "build_representation", "dream", "cleanup", "cleanup_hygiene", "self_maintain", "context", "reason_context"]},
             "namespace": {"type": "string", "description": "Workspace namespace; default default."},
             "peer_handle": {"type": "string", "description": "Stable peer handle, e.g. user, assistant, workspace."},
             "peer_id": {"type": "string", "description": "Peer ID for messages/conclusions/representations."},
@@ -1610,6 +2073,25 @@ LOCAL_MEMORY_HONCHO_SCHEMA = {
             "content": {"type": "string", "description": "Message or conclusion content."},
             "scope": {"type": "string", "enum": ["workspace", "peer", "session", "message"], "description": "Conclusion scope."},
             "confidence": {"type": "number", "description": "Conclusion confidence 0-1."},
+            "certainty": {"type": "string", "enum": sorted(_ALLOWED_CERTAINTIES), "description": "Conclusion certainty/reasoning level for add_conclusion."},
+            "premises": {
+                "type": "array",
+                "description": "Evidence/premise references for add_conclusion.",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "type": {"type": "string", "enum": sorted(_ALLOWED_PREMISE_TYPES)},
+                        "id": {"type": "string"},
+                        "quote": {"type": "string"},
+                    },
+                    "required": ["type", "id"],
+                },
+            },
+            "support_summary": {"type": "string", "description": "Brief why/how the conclusion is supported."},
+            "caveats": {"type": "string", "description": "Limits or conditions that could make the conclusion stale/wrong."},
+            "supersedes": {"type": "string", "description": "Prior conclusion ID superseded by this conclusion."},
+            "extraction_method": {"type": "string", "enum": sorted(_ALLOWED_EXTRACTION_METHODS), "description": "How this conclusion was derived."},
+            "review_required": {"type": "boolean", "description": "Whether a human should review before relying on/promoting this conclusion."},
             "kind": {"type": "string", "description": "Representation kind, default peer_context."},
             "query": {"type": "string", "description": "Context/search query."},
             "limit": {"type": "integer", "description": "Max results."},
@@ -1956,9 +2438,21 @@ class LocalSQLiteMemoryProvider(MemoryProvider):
                         args.get("content", ""), namespace=ns,
                         session_id=args.get("session_id", self._session_id), peer_id=args.get("peer_id", ""),
                         scope=args.get("scope", "workspace"), confidence=float(args.get("confidence", 0.7)),
+                        certainty=args.get("certainty", ""), premises=args.get("premises", []),
+                        support_summary=args.get("support_summary", ""), caveats=args.get("caveats", ""),
+                        supersedes=args.get("supersedes", ""), extraction_method=args.get("extraction_method", ""),
+                        review_required=args.get("review_required") if "review_required" in args else None,
                         metadata={"source": "tool"},
                     )
                     return _json_result(conclusion=conclusion)
+                if action == "extract_conclusions":
+                    dry_run = str(args.get("dry_run", False)).lower() in {"1", "true", "yes"}
+                    extraction = self._store.extract_conclusions(
+                        namespace=ns,
+                        session_id=args.get("session_id", ""), peer_id=args.get("peer_id", ""),
+                        limit=int(args.get("limit", 24)), dry_run=dry_run,
+                    )
+                    return _json_result(extraction=extraction)
                 if action == "build_representation":
                     representation = self._store.build_representation(
                         namespace=ns, peer_id=args.get("peer_id", ""), kind=args.get("kind", "peer_context"),
@@ -1975,12 +2469,21 @@ class LocalSQLiteMemoryProvider(MemoryProvider):
                 if action == "cleanup_hygiene":
                     dry_run = str(args.get("dry_run", True)).lower() not in {"0", "false", "no"}
                     return _json_result(cleanup=self._store.cleanup_memory_hygiene(ns, dry_run=dry_run))
+                if action == "triage_review_queue":
+                    dry_run = str(args.get("dry_run", True)).lower() not in {"0", "false", "no"}
+                    return _json_result(triage=self._store.triage_review_queue(
+                        namespace=ns, limit=int(args.get("limit", 50)), dry_run=dry_run,
+                    ))
                 if action == "self_maintain":
                     return _json_result(maintenance=self._store.self_maintain(
                         ns, assistant_handle=args.get("peer_handle", self._assistant_handle), limit=int(args.get("limit", self._auto_dream_limit))
                     ))
                 if action == "context":
                     return _json_result(context=self._store.graph_context(
+                        args.get("query", args.get("content", "")), namespace=ns, limit=int(args.get("limit", 8))
+                    ))
+                if action == "reason_context":
+                    return _json_result(reason_context=self._store.reason_context(
                         args.get("query", args.get("content", "")), namespace=ns, limit=int(args.get("limit", 8))
                     ))
                 return tool_error("unknown graph action")

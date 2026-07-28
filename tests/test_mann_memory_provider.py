@@ -145,6 +145,237 @@ def test_graph_primitives_store_context_and_representation(tmp_path):
     assert status["graph"]["peers"]
 
 
+def test_graph_conclusions_store_reasoning_metadata(tmp_path):
+    p = _provider(tmp_path)
+    peer = json.loads(p.handle_tool_call("mann_memory_graph", {
+        "action": "upsert_peer",
+        "peer_handle": "user",
+        "role": "user",
+    }))["peer"]
+    session = json.loads(p.handle_tool_call("mann_memory_graph", {
+        "action": "upsert_session",
+        "session_id": "reasoning-session",
+        "title": "Reasoned conclusion metadata",
+    }))["session"]
+    msg = json.loads(p.handle_tool_call("mann_memory_graph", {
+        "action": "add_message",
+        "session_id": session["id"],
+        "peer_id": peer["id"],
+        "role": "user",
+        "content": "I prefer local private memory with evidence trails.",
+    }))["message"]
+    result = json.loads(p.handle_tool_call("mann_memory_graph", {
+        "action": "add_conclusion",
+        "session_id": session["id"],
+        "peer_id": peer["id"],
+        "scope": "peer",
+        "content": "The user prefers local private memory with evidence trails.",
+        "confidence": 0.92,
+        "certainty": "explicit",
+        "premises": [{"type": "message", "id": msg["id"], "quote": "I prefer local private memory"}],
+        "support_summary": "The user directly stated this preference.",
+        "caveats": "Applies to memory app work unless superseded.",
+        "extraction_method": "manual",
+        "review_required": False,
+    }))
+    assert result["success"] is True
+    conclusion = result["conclusion"]
+    metadata = json.loads(conclusion["metadata"])
+    assert metadata["certainty"] == "explicit"
+    assert metadata["reasoning_type"] == "explicit"
+    assert metadata["premises"] == [{"type": "message", "id": msg["id"], "quote": "I prefer local private memory"}]
+    assert metadata["support_summary"] == "The user directly stated this preference."
+    assert metadata["caveats"] == "Applies to memory app work unless superseded."
+    assert metadata["extraction_method"] == "manual"
+    assert metadata["review_required"] is False
+
+
+def test_graph_conclusion_metadata_sanitizes_invalid_reasoning_fields(tmp_path):
+    p = _provider(tmp_path)
+    result = json.loads(p.handle_tool_call("mann_memory_graph", {
+        "action": "add_conclusion",
+        "content": "A phase-one conclusion keeps legacy schema compatibility.",
+        "certainty": "wild_guess",
+        "premises": [
+            {"type": "message", "id": "msg_valid123", "quote": "valid premise"},
+            {"type": "bad", "id": "msg_invalid", "quote": "ignored"},
+            {"type": "memory", "id": "", "quote": "ignored"},
+        ],
+        "support_summary": "x" * 700,
+        "review_required": True,
+    }))["conclusion"]
+    metadata = json.loads(result["metadata"])
+    assert metadata["certainty"] == "unspecified"
+    assert metadata["reasoning_type"] == "unspecified"
+    assert metadata["premises"] == [{"type": "message", "id": "msg_valid123", "quote": "valid premise"}]
+    assert metadata["review_required"] is True
+    assert metadata["support_summary"].endswith("…")
+
+
+def test_extract_conclusions_stores_explicit_message_claims_with_evidence(tmp_path):
+    p = _provider(tmp_path)
+    peer = json.loads(p.handle_tool_call("mann_memory_graph", {
+        "action": "upsert_peer",
+        "peer_handle": "user",
+        "role": "user",
+    }))["peer"]
+    msg = json.loads(p.handle_tool_call("mann_memory_graph", {
+        "action": "add_message",
+        "session_id": "extract-explicit",
+        "peer_id": peer["id"],
+        "role": "user",
+        "content": "I prefer evidence-backed memory conclusions over unsupported summaries.",
+    }))["message"]
+    result = json.loads(p.handle_tool_call("mann_memory_graph", {
+        "action": "extract_conclusions",
+        "session_id": "extract-explicit",
+        "peer_id": peer["id"],
+        "limit": 5,
+    }))["extraction"]
+    assert result["created_conclusions"] == 1
+    conclusion = result["conclusions"][0]
+    assert conclusion["content"] == "The user prefers evidence-backed memory conclusions over unsupported summaries."
+    metadata = json.loads(conclusion["metadata"])
+    assert metadata["certainty"] == "explicit"
+    assert metadata["premises"] == [{"type": "message", "id": msg["id"], "quote": msg["content"]}]
+    assert metadata["review_required"] is False
+    assert metadata["extraction_method"] == "deterministic"
+
+
+def test_extract_conclusions_preview_and_duplicate_guard(tmp_path):
+    p = _provider(tmp_path)
+    p.handle_tool_call("mann_memory_graph", {
+        "action": "add_message",
+        "session_id": "extract-preview",
+        "role": "user",
+        "content": "Remember this: Mann_Memory phase 2 extracts explicit claims conservatively.",
+    })
+    preview = json.loads(p.handle_tool_call("mann_memory_graph", {
+        "action": "extract_conclusions",
+        "session_id": "extract-preview",
+        "dry_run": True,
+    }))["extraction"]
+    assert preview["created_conclusions"] == 0
+    assert preview["proposed_conclusions"] == 1
+    first = json.loads(p.handle_tool_call("mann_memory_graph", {
+        "action": "extract_conclusions",
+        "session_id": "extract-preview",
+    }))["extraction"]
+    second = json.loads(p.handle_tool_call("mann_memory_graph", {
+        "action": "extract_conclusions",
+        "session_id": "extract-preview",
+    }))["extraction"]
+    assert first["created_conclusions"] == 1
+    assert second["created_conclusions"] == 0
+    assert second["skipped_duplicates"] == 1
+
+
+def test_extract_conclusions_can_detect_simple_deductive_claims(tmp_path):
+    p = _provider(tmp_path)
+    msg = json.loads(p.handle_tool_call("mann_memory_graph", {
+        "action": "add_message",
+        "session_id": "extract-deductive",
+        "role": "user",
+        "content": "If a conclusion is inductive, then it requires review. A conclusion is inductive.",
+    }))["message"]
+    result = json.loads(p.handle_tool_call("mann_memory_graph", {
+        "action": "extract_conclusions",
+        "session_id": "extract-deductive",
+    }))["extraction"]
+    assert result["created_conclusions"] == 1
+    conclusion = result["conclusions"][0]
+    assert conclusion["content"] == "A conclusion requires review."
+    metadata = json.loads(conclusion["metadata"])
+    assert metadata["certainty"] == "deductive"
+    assert metadata["review_required"] is True
+    assert metadata["premises"] == [{"type": "message", "id": msg["id"], "quote": msg["content"]}]
+
+
+def test_reason_context_ranks_evidence_backed_conclusions_and_is_read_only(tmp_path):
+    p = _provider(tmp_path)
+    peer = json.loads(p.handle_tool_call("mann_memory_graph", {
+        "action": "upsert_peer",
+        "peer_handle": "user",
+        "role": "user",
+    }))["peer"]
+    msg = json.loads(p.handle_tool_call("mann_memory_graph", {
+        "action": "add_message",
+        "session_id": "reason-context",
+        "peer_id": peer["id"],
+        "role": "user",
+        "content": "I prefer local evidence-backed memory context for Nextcloud operations.",
+    }))["message"]
+    p.handle_tool_call("mann_memory_store", {
+        "content": "Nextcloud operations should remain local-first when possible.",
+        "namespace": "default",
+        "memory_type": "preference",
+    })
+    p.handle_tool_call("mann_memory_graph", {
+        "action": "add_conclusion",
+        "session_id": "reason-context",
+        "peer_id": peer["id"],
+        "scope": "peer",
+        "content": "The user prefers local evidence-backed memory context for Nextcloud operations.",
+        "certainty": "explicit",
+        "premises": [{"type": "message", "id": msg["id"], "quote": msg["content"]}],
+        "support_summary": "Directly stated by the user.",
+        "caveats": "Applies to memory app operations unless changed.",
+        "extraction_method": "manual",
+    })
+    p.handle_tool_call("mann_memory_graph", {
+        "action": "add_conclusion",
+        "session_id": "reason-context",
+        "peer_id": peer["id"],
+        "scope": "peer",
+        "content": "Nextcloud memory context may need review before promotion.",
+        "certainty": "deductive",
+        "premises": [{"type": "message", "id": msg["id"], "quote": msg["content"]}],
+        "support_summary": "Derived from Phase 3 reasoning policy.",
+        "review_required": True,
+        "extraction_method": "deterministic",
+    })
+    before = json.loads(p.handle_tool_call("mann_memory_status", {}))["status"]["graph"]["conclusions"]
+    result = json.loads(p.handle_tool_call("mann_memory_graph", {
+        "action": "reason_context",
+        "query": "Nextcloud local evidence memory context",
+        "namespace": "default",
+        "limit": 6,
+    }))["reason_context"]
+    after = json.loads(p.handle_tool_call("mann_memory_status", {}))["status"]["graph"]["conclusions"]
+    assert before == after
+    assert result["query"] == "Nextcloud local evidence memory context"
+    assert result["ranked_context"][0]["certainty"] == "explicit"
+    assert result["ranked_context"][0]["evidence"][0]["id"] == msg["id"]
+    assert "Directly stated" in result["ranked_context"][0]["support_summary"]
+    assert result["what_we_know"]
+    assert result["why"]
+    assert result["caveats"]
+    assert result["memories"]
+    assert result["messages"]
+
+
+def test_reason_context_namespace_isolated(tmp_path):
+    p = _provider(tmp_path)
+    p.handle_tool_call("mann_memory_graph", {
+        "action": "add_conclusion",
+        "namespace": "alpha",
+        "content": "Alpha workspace has a private reason context conclusion.",
+        "certainty": "explicit",
+    })
+    default_ctx = json.loads(p.handle_tool_call("mann_memory_graph", {
+        "action": "reason_context",
+        "namespace": "default",
+        "query": "Alpha private reason context",
+    }))["reason_context"]
+    alpha_ctx = json.loads(p.handle_tool_call("mann_memory_graph", {
+        "action": "reason_context",
+        "namespace": "alpha",
+        "query": "Alpha private reason context",
+    }))["reason_context"]
+    assert default_ctx["ranked_context"] == []
+    assert alpha_ctx["ranked_context"]
+
+
 def test_dream_cycle_consolidates_messages_into_conclusions_and_representation(tmp_path):
     p = _provider(tmp_path)
     peer = json.loads(p.handle_tool_call("mann_memory_graph", {
@@ -338,6 +569,90 @@ def test_self_maintain_cleans_noise_and_builds_peer_representation(tmp_path):
     assert result["cleanup"]["archived"] >= 1
     assert result["workspace_dream"]["created_conclusions"] + result["peer_dream"]["created_conclusions"] >= 1
     assert result["peer_dream"]["representation"]["kind"] == "dream_context"
+
+
+def test_triage_review_queue_dry_run_and_apply_promotes_safe_explicit_only(tmp_path):
+    p = _provider(tmp_path)
+    p.handle_tool_call("mann_memory_store", {
+        "content": "The user prefers existing duplicate memory entries to stay deduped.",
+        "memory_type": "preference",
+    })
+    promoted = p._store.add_proposal(
+        "The user prefers Phase 4 triage to promote only explicit evidence-backed proposals.",
+        namespace="default",
+        proposed_type="preference",
+        evidence="user: I prefer Phase 4 triage to promote only explicit evidence-backed proposals.",
+        source_session="triage-session",
+        confidence=0.82,
+        metadata={"certainty": "explicit", "premises": [{"type": "message", "id": "msg_triage", "quote": "I prefer Phase 4 triage"}]},
+    )
+    duplicate = json.loads(p.handle_tool_call("mann_memory_review", {
+        "action": "propose",
+        "content": "The user prefers existing duplicate memory entries to stay deduped.",
+        "memory_type": "preference",
+    }))["proposal"]
+    inductive = p._store.add_proposal(
+        "The user might prefer speculative triage guesses later.",
+        namespace="default",
+        proposed_type="preference",
+        evidence="assistant: inferred from related behavior",
+        source_session="triage-session",
+        confidence=0.72,
+        metadata={"certainty": "inductive"},
+    )
+    preview = json.loads(p.handle_tool_call("mann_memory_graph", {
+        "action": "triage_review_queue",
+        "namespace": "default",
+        "dry_run": True,
+    }))["triage"]
+    assert preview["dry_run"] is True
+    assert preview["would_promote"] == 1
+    assert preview["would_reject"] >= 1
+    assert preview["would_keep_review"] >= 1
+    assert json.loads(p.handle_tool_call("mann_memory_review", {"action": "list"}))["proposals"]
+
+    applied = json.loads(p.handle_tool_call("mann_memory_graph", {
+        "action": "triage_review_queue",
+        "namespace": "default",
+        "dry_run": False,
+    }))["triage"]
+    assert promoted["id"] in applied["promoted"]
+    assert duplicate["id"] in applied["rejected"]
+    assert inductive["id"] in applied["kept_review"]
+    promoted_memory = json.loads(p.handle_tool_call("mann_memory_search", {
+        "query": "Phase 4 triage explicit evidence-backed",
+    }))["memories"][0]
+    assert promoted_memory["source"] == "triage_review_queue"
+    ctx = json.loads(p.handle_tool_call("mann_memory_graph", {
+        "action": "reason_context",
+        "query": "Phase 4 triage explicit evidence-backed",
+    }))["reason_context"]
+    assert ctx["ranked_context"][0]["certainty"] == "explicit"
+    pending_ids = [r["id"] for r in json.loads(p.handle_tool_call("mann_memory_review", {"action": "list"}))["proposals"]]
+    assert inductive["id"] in pending_ids
+
+
+def test_triage_review_queue_namespace_isolated(tmp_path):
+    p = _provider(tmp_path)
+    alpha = p._store.add_proposal(
+        "Alpha namespace explicit proposal should not affect default.",
+        namespace="alpha",
+        proposed_type="fact",
+        evidence="user: Alpha namespace explicit proposal should not affect default.",
+        confidence=0.8,
+        metadata={"certainty": "explicit"},
+    )
+    default_triage = json.loads(p.handle_tool_call("mann_memory_graph", {
+        "action": "triage_review_queue",
+        "namespace": "default",
+        "dry_run": False,
+    }))["triage"]
+    alpha_pending = json.loads(p.handle_tool_call("mann_memory_review", {
+        "action": "list",
+        "namespace": "alpha",
+    }))["proposals"]
+    assert default_triage["inspected"] == 0
+    assert alpha_pending[0]["id"] == alpha["id"]
 
 
 def test_memory_guard_quarantines_prompt_injection_proposal(tmp_path):

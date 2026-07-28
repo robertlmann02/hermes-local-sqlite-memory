@@ -1,6 +1,8 @@
 # Hermes Local SQLite Memory
 
 
+**Current release: 1.0.0.**
+
 A local-first SQLite/FTS5 memory provider for [Hermes Agent](https://hermes-agent.nousresearch.com/docs). It is designed for private self-hosted assistants that need durable memory, searchable turn history, reviewable memory proposals, namespace isolation, graph-style context, and deterministic local consolidation without a cloud memory service.
 
 ## Features
@@ -11,6 +13,10 @@ A local-first SQLite/FTS5 memory provider for [Hermes Agent](https://hermes-agen
 - Review queue: propose, list, approve, reject, archive/delete.
 - Memory Guard: deterministic poisoning/secret-risk scoring quarantines suspicious proposals away from the normal pending queue.
 - Graph-style workspace, peer, session, message, conclusion, and representation tables.
+- Phase-1 reasoned-conclusion metadata: certainty labels (`explicit`, `deductive`, `inductive`, `abductive`), premise/evidence references, support summaries, caveats, supersession links, extraction method, and review-required flags stored in conclusion metadata without a breaking schema migration.
+- Phase-2 deterministic extraction: `mann_memory_graph extract_conclusions` / `hermes mann_memory extract` captures only conservative explicit user statements and simple one-message deductive claims, with evidence links and duplicate protection.
+- Phase-3 read-only reasoning context: `mann_memory_graph reason_context` / `hermes mann_memory reason` ranks evidence-backed conclusions by certainty, combines durable memories and raw message evidence, and returns `what_we_know`, `why`, `caveats`, and evidence without writing to the database.
+- Phase-4 review triage: `mann_memory_graph triage_review_queue` / `hermes mann_memory triage` previews or applies conservative proposal decisions, rejecting duplicates/noise, promoting only high-confidence explicit/deductive-looking proposals, and keeping inductive/abductive items review-required.
 - Deterministic local consolidation pass for repeated recent patterns.
 - Opportunistic self-maintenance: cleanup + workspace/peer dreaming can run at session end without an external cron job; conservative review-queue hygiene and duplicate-memory archiving are available as explicit dry-run/apply maintenance commands.
 - User-defined namespaces so different assistants/users stay separated.
@@ -20,14 +26,16 @@ A local-first SQLite/FTS5 memory provider for [Hermes Agent](https://hermes-agen
 
 ## Install as a Hermes memory plugin
 
-Copy the provider package into a Hermes memory plugin directory:
+Copy the provider package into the active Hermes profile plugin directory:
 
 ```bash
-mkdir -p ~/.hermes/hermes-agent/plugins/memory/mann_memory
-cp mann_memory/__init__.py ~/.hermes/hermes-agent/plugins/memory/mann_memory/__init__.py
-cp mann_memory/cli.py ~/.hermes/hermes-agent/plugins/memory/mann_memory/cli.py
-cp plugin/plugin.yaml ~/.hermes/hermes-agent/plugins/memory/mann_memory/plugin.yaml
+mkdir -p ~/.hermes/plugins/mann_memory
+cp mann_memory/__init__.py ~/.hermes/plugins/mann_memory/__init__.py
+cp mann_memory/cli.py ~/.hermes/plugins/mann_memory/cli.py
+cp plugin/plugin.yaml ~/.hermes/plugins/mann_memory/plugin.yaml
 ```
+
+For named profiles, copy the same three files under `~/.hermes/profiles/<profile>/plugins/mann_memory/`. Restart the affected Hermes CLI/gateway/bot process so its memory provider and tool schema are rebuilt from the updated plugin.
 
 Then activate it:
 
@@ -106,6 +114,17 @@ hermes mann_memory portability import-jsonl ~/mann-memory-export.jsonl --dry-run
 hermes mann_memory portability import-jsonl ~/mann-memory-export.jsonl --apply
 hermes mann_memory portability restore-sqlite ~/mann-memory-backup.sqlite3
 hermes mann_memory dream --namespace default
+hermes mann_memory extract --namespace default --session-id session_123 --dry-run
+hermes mann_memory extract --namespace default --session-id session_123
+hermes mann_memory reason "Nextcloud local evidence memory context" --namespace default
+hermes mann_memory triage --namespace default --dry-run
+hermes mann_memory triage --namespace default --apply
+hermes mann_memory conclusion "The user prefers local private memory with evidence trails." \
+  --namespace default \
+  --certainty explicit \
+  --premise message:msg_example123:"I prefer local private memory" \
+  --support-summary "Directly stated by the user." \
+  --extraction-method manual
 hermes mann_memory cleanup --namespace default --dry-run
 hermes mann_memory cleanup --namespace default --apply
 ```
@@ -152,6 +171,17 @@ Every manual proposal, auto-proposal, and direct `mann_memory_store` write is sc
 - imperative system-instruction style memories.
 
 Suspicious direct stores are not written to active memory. They are placed in the review queue with `status=quarantined` and guard metadata explaining the score/reasons. Normal review lists still show only `pending` items by default; inspect quarantined entries explicitly with `mann_memory_review` status `quarantined` or the CLI `--status quarantined` option.
+
+## 1.0.0 release notes
+
+Version 1.0.0 promotes Mann_Memory from an experimental local provider to a stable public release. This release includes the complete v2 reasoning-memory rollout:
+
+- evidence-backed conclusion metadata and manual conclusion writing;
+- deterministic extraction of explicit and simple deductive conclusions;
+- read-only reason context that returns ranked claims, support, caveats, and evidence without mutating recall timestamps;
+- conservative review-queue triage that rejects duplicate/noisy proposals and promotes only high-confidence safe explicit/deductive items;
+- operator controls for memory inspection, archive/delete, backup/export/import/restore, migration history, cleanup hygiene, and portable export-backup bundles;
+- public-safe documentation/tests and matching package/plugin version metadata.
 
 ## Development checks
 

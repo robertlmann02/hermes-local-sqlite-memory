@@ -90,6 +90,56 @@ def mann_memory_command(args):
             "namespace": args.namespace,
             "dry_run": args.dry_run,
         })))
+    elif cmd == "conclusion":
+        payload = {
+            "action": "add_conclusion",
+            "content": args.content,
+            "namespace": args.namespace,
+            "session_id": args.session_id,
+            "peer_id": args.peer_id,
+            "scope": args.scope,
+            "confidence": args.confidence,
+            "certainty": args.certainty,
+            "support_summary": args.support_summary,
+            "caveats": args.caveats,
+            "supersedes": args.supersedes,
+            "extraction_method": args.extraction_method,
+            "review_required": args.review_required,
+        }
+        if args.premise:
+            premises = []
+            for raw in args.premise:
+                parts = raw.split(":", 2)
+                if len(parts) >= 2:
+                    premise = {"type": parts[0], "id": parts[1]}
+                    if len(parts) == 3:
+                        premise["quote"] = parts[2]
+                    premises.append(premise)
+            payload["premises"] = premises
+        _print(json.loads(p.handle_tool_call("mann_memory_graph", payload)))
+    elif cmd == "extract":
+        _print(json.loads(p.handle_tool_call("mann_memory_graph", {
+            "action": "extract_conclusions",
+            "namespace": args.namespace,
+            "session_id": args.session_id,
+            "peer_id": args.peer_id,
+            "limit": args.limit,
+            "dry_run": args.dry_run,
+        })))
+    elif cmd == "reason":
+        _print(json.loads(p.handle_tool_call("mann_memory_graph", {
+            "action": "reason_context",
+            "namespace": args.namespace,
+            "query": args.query,
+            "limit": args.limit,
+        })))
+    elif cmd == "triage":
+        _print(json.loads(p.handle_tool_call("mann_memory_graph", {
+            "action": "triage_review_queue",
+            "namespace": args.namespace,
+            "limit": args.limit,
+            "dry_run": args.dry_run,
+        })))
     elif cmd == "portability":
         payload = {"action": args.portability_action}
         if getattr(args, "path", None):
@@ -104,7 +154,7 @@ def mann_memory_command(args):
             payload["overwrite"] = args.overwrite
         _print(json.loads(p.handle_tool_call("mann_memory_portability", payload)))
     else:
-        print("Usage: hermes mann_memory {status|search|remember|review|memories|forget|dream|cleanup|portability}")
+        print("Usage: hermes mann_memory {status|search|remember|review|memories|forget|dream|cleanup|conclusion|extract|reason|triage|portability}")
 
 
 def register_cli(subparser) -> None:
@@ -180,6 +230,43 @@ def register_cli(subparser) -> None:
     cleanup.add_argument("--dry-run", dest="dry_run", action="store_true", default=True, help="Preview without writing (default)")
     cleanup.add_argument("--apply", dest="dry_run", action="store_false", help="Reject duplicate/noisy proposals and archive duplicate active memories")
     cleanup.set_defaults(func=mann_memory_command)
+
+    conclusion = subs.add_parser("conclusion", help="Add an evidence-backed graph conclusion")
+    conclusion.add_argument("content")
+    conclusion.add_argument("--namespace", default="default")
+    conclusion.add_argument("--session-id", default="")
+    conclusion.add_argument("--peer-id", default="")
+    conclusion.add_argument("--scope", default="workspace", choices=["workspace", "peer", "session", "message"])
+    conclusion.add_argument("--confidence", type=float, default=0.7)
+    conclusion.add_argument("--certainty", default="unspecified", choices=["unspecified", "explicit", "deductive", "inductive", "abductive"])
+    conclusion.add_argument("--premise", action="append", default=[], help="Evidence reference as type:id[:quote]; repeatable")
+    conclusion.add_argument("--support-summary", default="")
+    conclusion.add_argument("--caveats", default="")
+    conclusion.add_argument("--supersedes", default="")
+    conclusion.add_argument("--extraction-method", default="manual", choices=["unspecified", "deterministic", "llm", "manual", "dream_cycle", "imported"])
+    conclusion.add_argument("--review-required", action="store_true", default=False)
+    conclusion.set_defaults(func=mann_memory_command)
+
+    extract = subs.add_parser("extract", help="Extract conservative explicit/deductive conclusions from recent graph messages")
+    extract.add_argument("--namespace", default="default")
+    extract.add_argument("--session-id", default="")
+    extract.add_argument("--peer-id", default="")
+    extract.add_argument("--limit", type=int, default=24)
+    extract.add_argument("--dry-run", action="store_true", default=False, help="Preview proposed conclusions without storing")
+    extract.set_defaults(func=mann_memory_command)
+
+    reason = subs.add_parser("reason", help="Return read-only evidence-backed reason context for a task/query")
+    reason.add_argument("query")
+    reason.add_argument("--namespace", default="default")
+    reason.add_argument("--limit", type=int, default=8)
+    reason.set_defaults(func=mann_memory_command)
+
+    triage = subs.add_parser("triage", help="Triage pending review-queue proposals conservatively")
+    triage.add_argument("--namespace", default="default")
+    triage.add_argument("--limit", type=int, default=50)
+    triage.add_argument("--dry-run", dest="dry_run", action="store_true", default=True, help="Preview without writing (default)")
+    triage.add_argument("--apply", dest="dry_run", action="store_false", help="Reject duplicates/noise and promote safe explicit/deductive proposals")
+    triage.set_defaults(func=mann_memory_command)
 
     portability = subs.add_parser("portability", help="Export, back up, restore, import, and inspect migrations")
     portability_subs = portability.add_subparsers(dest="portability_action", required=True)
