@@ -117,7 +117,7 @@ def test_graph_primitives_store_context_and_representation(tmp_path):
         "session_id": session["id"],
         "peer_id": peer["id"],
         "role": "user",
-        "content": "Nextcloud Talk needs peer context and workspace conclusions.",
+        "content": "The project docs need peer context and workspace conclusions.",
     }))["message"]
     con = json.loads(p.handle_tool_call("mann_memory_graph", {
         "action": "add_conclusion",
@@ -129,7 +129,7 @@ def test_graph_primitives_store_context_and_representation(tmp_path):
     }))["conclusion"]
     ctx = json.loads(p.handle_tool_call("mann_memory_graph", {
         "action": "context",
-        "query": "Nextcloud Talk Graph context",
+        "query": "project docs graph context",
     }))["context"]
     assert msg["id"].startswith("msg_")
     assert con["id"].startswith("con_")
@@ -303,10 +303,10 @@ def test_reason_context_ranks_evidence_backed_conclusions_and_is_read_only(tmp_p
         "session_id": "reason-context",
         "peer_id": peer["id"],
         "role": "user",
-        "content": "I prefer local evidence-backed memory context for Nextcloud operations.",
+        "content": "I prefer local evidence-backed memory context for project operations.",
     }))["message"]
     p.handle_tool_call("mann_memory_store", {
-        "content": "Nextcloud operations should remain local-first when possible.",
+        "content": "Project operations should remain local-first when possible.",
         "namespace": "default",
         "memory_type": "preference",
     })
@@ -315,7 +315,7 @@ def test_reason_context_ranks_evidence_backed_conclusions_and_is_read_only(tmp_p
         "session_id": "reason-context",
         "peer_id": peer["id"],
         "scope": "peer",
-        "content": "The user prefers local evidence-backed memory context for Nextcloud operations.",
+        "content": "The user prefers local evidence-backed memory context for project operations.",
         "certainty": "explicit",
         "premises": [{"type": "message", "id": msg["id"], "quote": msg["content"]}],
         "support_summary": "Directly stated by the user.",
@@ -327,7 +327,7 @@ def test_reason_context_ranks_evidence_backed_conclusions_and_is_read_only(tmp_p
         "session_id": "reason-context",
         "peer_id": peer["id"],
         "scope": "peer",
-        "content": "Nextcloud memory context may need review before promotion.",
+        "content": "Project memory context may need review before promotion.",
         "certainty": "deductive",
         "premises": [{"type": "message", "id": msg["id"], "quote": msg["content"]}],
         "support_summary": "Derived from Phase 3 reasoning policy.",
@@ -337,13 +337,13 @@ def test_reason_context_ranks_evidence_backed_conclusions_and_is_read_only(tmp_p
     before = json.loads(p.handle_tool_call("mann_memory_status", {}))["status"]["graph"]["conclusions"]
     result = json.loads(p.handle_tool_call("mann_memory_graph", {
         "action": "reason_context",
-        "query": "Nextcloud local evidence memory context",
+        "query": "project local evidence memory context",
         "namespace": "default",
         "limit": 6,
     }))["reason_context"]
     after = json.loads(p.handle_tool_call("mann_memory_status", {}))["status"]["graph"]["conclusions"]
     assert before == after
-    assert result["query"] == "Nextcloud local evidence memory context"
+    assert result["query"] == "project local evidence memory context"
     assert result["ranked_context"][0]["certainty"] == "explicit"
     assert result["ranked_context"][0]["evidence"][0]["id"] == msg["id"]
     assert "Directly stated" in result["ranked_context"][0]["support_summary"]

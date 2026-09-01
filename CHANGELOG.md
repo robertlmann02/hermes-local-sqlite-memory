@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Nothing yet.
+- Sanitize remaining public examples by replacing product-specific memory prompts with generic project-documentation prompts.
 
 ## 1.0.0 - 2026-07-27
 

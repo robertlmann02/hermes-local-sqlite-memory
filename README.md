@@ -116,7 +116,7 @@ hermes mann_memory portability restore-sqlite ~/mann-memory-backup.sqlite3
 hermes mann_memory dream --namespace default
 hermes mann_memory extract --namespace default --session-id session_123 --dry-run
 hermes mann_memory extract --namespace default --session-id session_123
-hermes mann_memory reason "Nextcloud local evidence memory context" --namespace default
+hermes mann_memory reason "project documentation evidence memory context" --namespace default
 hermes mann_memory triage --namespace default --dry-run
 hermes mann_memory triage --namespace default --apply
 hermes mann_memory conclusion "The user prefers local private memory with evidence trails." \
