@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Sanitize remaining public examples by replacing product-specific memory prompts with generic project-documentation prompts.
+- Accept Hermes' current `sync_turn(..., messages=..., turn_author=...)` memory-provider API and preserve generic turn-author metadata/peer handles for better shared-chat namespace isolation.
 
 ## 1.0.0 - 2026-07-27
 

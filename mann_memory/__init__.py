@@ -2244,19 +2244,45 @@ class LocalSQLiteMemoryProvider(MemoryProvider):
             lines.append(f"- [{m['id']}; {m['memory_type']}; {m['namespace']}] {m['content']}")
         return "\n".join(lines)
 
-    def sync_turn(self, user_content: str, assistant_content: str, *, session_id: str = "") -> None:
+    def sync_turn(
+        self,
+        user_content: str,
+        assistant_content: str,
+        *,
+        session_id: str = "",
+        messages: Optional[List[Dict[str, Any]]] = None,
+        turn_author: Optional[Dict[str, Any]] = None,
+    ) -> None:
         if not self._store or not self._sync_turns:
             return
         sid = session_id or self._session_id
         try:
-            self._store.add_turn(user_content, assistant_content, self._namespace, sid, {"provider": self.name})
+            author = turn_author if isinstance(turn_author, dict) else {}
+            author_id = _clean_text(author.get("id", ""), 160)
+            author_name = _clean_text(author.get("name", ""), 120)
+            author_is_bot = bool(author.get("is_bot", False))
+            user_handle = author_name or author_id or "user"
+            user_role = "bot" if author_is_bot else "user"
+            turn_meta = {
+                "provider": self.name,
+                "turn_author": {"id": author_id, "name": author_name, "is_bot": author_is_bot},
+            }
+            self._store.add_turn(user_content, assistant_content, self._namespace, sid, turn_meta)
             self._store.upsert_session(sid, self._namespace, metadata={"provider": self.name, "source": "sync_turn"})
-            user_peer = self._store.upsert_peer("user", self._namespace, role="user", metadata={"source": "sync_turn"})
+            user_peer = self._store.upsert_peer(
+                user_handle,
+                self._namespace,
+                role=user_role,
+                metadata={"source": "sync_turn", "turn_author": turn_meta["turn_author"]},
+            )
             assistant_peer = self._store.upsert_peer(self._assistant_handle, self._namespace, role="assistant", metadata={"source": "sync_turn"})
             if _clean_text(user_content):
-                self._store.add_message(user_content, self._namespace, sid, user_peer["id"], "user", {"source": "sync_turn"})
+                self._store.add_message(user_content, self._namespace, sid, user_peer["id"], "user", {"source": "sync_turn", "turn_author": turn_meta["turn_author"]})
             if _clean_text(assistant_content):
                 self._store.add_message(assistant_content, self._namespace, sid, assistant_peer["id"], "assistant", {"source": "sync_turn"})
+            # Accept Hermes' current sync_turn(messages=...) API for compatibility.
+            # Raw tool/message archives remain out of scope for this local provider unless explicitly designed.
+            _ = messages
         except Exception as e:
             logger.warning("Mann_Memory sync_turn failed: %s", e)
 

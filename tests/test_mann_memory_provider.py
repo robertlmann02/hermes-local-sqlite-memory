@@ -59,6 +59,29 @@ def test_sync_turn_and_include_turns(tmp_path):
     assert result["turns"][0]["session_id"] == "s1"
 
 
+def test_sync_turn_accepts_current_hermes_author_context(tmp_path):
+    p = _provider(tmp_path)
+    p.sync_turn(
+        "I prefer memory notes to keep multi-user authors distinct.",
+        "Noted.",
+        session_id="shared-room",
+        messages=[{"role": "user", "content": "full message list is accepted for compatibility"}],
+        turn_author={"id": "user_123", "name": "Project User", "is_bot": False},
+    )
+    assert p._store is not None
+    with p._store._connect() as conn:
+        peers = [dict(r) for r in conn.execute("SELECT handle, role, metadata FROM peers ORDER BY handle").fetchall()]
+    peer_counts = {row["handle"]: row for row in peers}
+    assert peer_counts["Project User"]["role"] == "user"
+    assert peer_counts["default"]["role"] == "assistant"
+    msg = json.loads(p.handle_tool_call("mann_memory_graph", {
+        "action": "context",
+        "query": "multi-user authors",
+    }))["context"]["messages"][0]
+    metadata = json.loads(msg["metadata"])
+    assert metadata["turn_author"] == {"id": "user_123", "name": "Project User", "is_bot": False}
+
+
 def test_review_proposal_approve_creates_memory(tmp_path):
     p = _provider(tmp_path)
     proposed = json.loads(p.handle_tool_call("mann_memory_review", {
