@@ -129,6 +129,8 @@ hermes mann_memory cleanup --namespace default --dry-run
 hermes mann_memory cleanup --namespace default --apply
 ```
 
+Triage does not treat wording such as “The user …” or a person's name as evidence of attribution. High-confidence proposals still need explicit/deductive certainty metadata or `user:` evidence to qualify for automatic promotion; otherwise user-shaped claims remain pending for review. These labels are supplied metadata, not independent verification of the underlying claim.
+
 The graph tool also exposes `cleanup`, `cleanup_hygiene`, and `self_maintain` actions for manual or integration-level maintenance. `cleanup_hygiene` defaults to dry-run and only rejects obvious duplicate/noisy pending proposals or archives duplicate active durable memories; it never auto-approves proposals and never hard-deletes memories.
 
 

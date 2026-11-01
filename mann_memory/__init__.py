@@ -1833,8 +1833,13 @@ class _Store:
             confidence = float(row.get("confidence") or 0.0)
             evidence_role = (row.get("evidence") or "").split(":", 1)[0].strip().lower()
             safe_guard = (not guard) or (float(guard.get("score", 0.0) or 0.0) < 0.5 and not guard.get("quarantine"))
-            explicitish = certainty in {"explicit", "deductive"} or evidence_role == "user" or row.get("content", "").lower().startswith(("the user ", "robert ", "mann "))
-            if cleanup_reason == "stale_task_fragment" and explicitish:
+            # Wording or a person's name is not evidence of user attribution.
+            explicitish = certainty in {"explicit", "deductive"} or evidence_role == "user"
+            # User-shaped claims may need review even without attribution; do
+            # not discard them as task fragments or treat wording as proof.
+            if cleanup_reason == "stale_task_fragment" and (
+                explicitish or row.get("content", "").lower().startswith("the user ")
+            ):
                 cleanup_reason = ""
             if cleanup_reason:
                 action = "reject"

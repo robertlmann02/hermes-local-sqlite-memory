@@ -655,6 +655,33 @@ def test_triage_review_queue_dry_run_and_apply_promotes_safe_explicit_only(tmp_p
     assert inductive["id"] in pending_ids
 
 
+def test_triage_does_not_treat_user_wording_as_evidence(tmp_path):
+    p = _provider(tmp_path)
+    assert p._store is not None
+    proposals = [
+        p._store.add_proposal(
+            "The user prefers an unconfirmed experimental storage engine.",
+            namespace="default", proposed_type="preference", confidence=0.95,
+            evidence="assistant: suggested a storage engine without user confirmation",
+        ),
+        p._store.add_proposal(
+            "The user prefers an unverified experimental search backend.",
+            namespace="default", proposed_type="preference", confidence=0.95,
+            evidence="",
+        ),
+    ]
+    for dry_run in (True, False):
+        result = p._store.triage_review_queue(dry_run=dry_run)
+        assert result["would_promote"] == 0
+        assert result["would_keep_review"] == len(proposals)
+        assert {d["action"] for d in result["decisions"]} == {"keep_review"}
+    pending = p._store.list_proposals()
+    assert {row["id"] for row in pending} == {row["id"] for row in proposals}
+    with p._store._connect() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM memories").fetchone()[0] == 0
+        assert conn.execute("SELECT COUNT(*) FROM conclusions").fetchone()[0] == 0
+
+
 def test_triage_review_queue_namespace_isolated(tmp_path):
     p = _provider(tmp_path)
     alpha = p._store.add_proposal(

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Require explicit/deductive certainty metadata or user-attributed evidence for review-queue promotion; user-shaped wording alone remains pending instead of becoming a durable fact. Remove person-specific promotion prefixes and cover dry-run/apply behavior with a regression test.
+
 - Sanitize remaining public examples by replacing product-specific memory prompts with generic project-documentation prompts.
 - Accept Hermes' current `sync_turn(..., messages=..., turn_author=...)` memory-provider API and preserve generic turn-author metadata/peer handles for better shared-chat namespace isolation.
 
