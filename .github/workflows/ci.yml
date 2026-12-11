@@ -1,0 +1,77 @@
+name: CI
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.11', '3.12', '3.13', '3.14']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install --upgrade pip
+      - run: python -m pip install . pytest build
+      - name: Isolated syntax and regression suite
+        shell: bash
+        run: |
+          python -m compileall -q mann_memory tests scripts
+          python scripts/check_docs.py
+          export HOME="$(mktemp -d)" HERMES_HOME="$(mktemp -d)" TMPDIR="$(mktemp -d)"
+          env -i HOME="$HOME" HERMES_HOME="$HERMES_HOME" TMPDIR="$TMPDIR" PATH="$PATH" LANG=C.UTF-8 python -m pytest -q
+          python -m build
+      - name: Installed wheel and complete plugin installation
+        shell: bash
+        run: |
+          python -m venv "$RUNNER_TEMP/installed-wheel"
+          "$RUNNER_TEMP/installed-wheel/bin/python" -m pip install --no-deps dist/*.whl
+          export HOME="$(mktemp -d)" HERMES_HOME="$(mktemp -d)" TMPDIR="$(mktemp -d)"
+          cd "$RUNNER_TEMP"
+          "$RUNNER_TEMP/installed-wheel/bin/python" -I - <<'PY'
+          import importlib, importlib.metadata, importlib.resources, pkgutil
+          import mann_memory
+          assert mann_memory.__version__ == importlib.metadata.version('hermes-mann-memory') == '1.1.0'
+          assert not importlib.metadata.requires('hermes-mann-memory')
+          for module in pkgutil.walk_packages(mann_memory.__path__, mann_memory.__name__ + '.'):
+              importlib.import_module(module.name)
+          resources = importlib.resources.files('mann_memory')
+          assert resources.joinpath('plugin.yaml').read_text()
+          assert resources.joinpath('LICENSE').read_text()
+          from mann_memory.install import install_plugin
+          import os
+          from pathlib import Path
+          result = install_plugin(Path(os.environ['HERMES_HOME']), apply=True)
+          assert result['applied'] and not result['services_restarted']
+          PY
+          "$RUNNER_TEMP/installed-wheel/bin/mann-memory" --home "$HERMES_HOME" status
+  security:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: python -m pip install . ruff bandit pip-audit detect-secrets
+      - name: Fatal Python analysis
+        run: ruff check --select E9,F63,F7,F82 mann_memory tests scripts
+      - name: High-severity security analysis
+        run: bandit -r mann_memory scripts -lll
+      - name: Dependency vulnerability audit
+        run: pip-audit
+      - name: Production source secret scan
+        shell: bash
+        run: |
+          detect-secrets scan --all-files --exclude-files '^(\.git/|tests/|\.(pytest|ruff)_cache/|.*\.egg-info/)' > "$RUNNER_TEMP/secrets.json"
+          python -c 'import json,os; data=json.load(open(os.environ["RUNNER_TEMP"]+"/secrets.json")); hits=[(p,h["line_number"],h["type"]) for p,rows in data["results"].items() for h in rows]; print(hits); raise SystemExit(bool(hits))'
+      - name: Verified historical secret scan
+        uses: trufflesecurity/trufflehog@v3.93.0
+        with:
+          extra_args: --only-verified

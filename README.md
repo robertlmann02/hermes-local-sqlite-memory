@@ -1,199 +1,246 @@
-# Hermes Local SQLite Memory
+# Mann Memory
 
+Persistent local memory for Hermes Agent.
 
-**Current release: 1.0.0.**
+## Overview
 
-A local-first SQLite/FTS5 memory provider for [Hermes Agent](https://hermes-agent.nousresearch.com/docs). It is designed for private self-hosted assistants that need durable memory, searchable turn history, reviewable memory proposals, namespace isolation, graph-style context, and deterministic local consolidation without a cloud memory service.
+Mann Memory is an open-source, local-first memory provider that extends Hermes
+Agent with persistent knowledge storage, contextual retrieval, evidence-based
+memory management, and automated memory consolidation.
 
-## Features
+Built on SQLite and FTS5, it provides lightweight storage and retrieval without
+requiring an external vector database, embedding model, or cloud memory service.
+It supports configurable namespaces, review workflows, memory protection
+controls, structured knowledge relationships, and portable backup and recovery.
 
-- Local SQLite database with WAL mode and FTS5 search.
-- Durable memories with type, confidence, importance, status, and namespace fields.
-- Synced conversation turns for searchable recall.
-- Review queue: propose, list, approve, reject, archive/delete.
-- Memory Guard: deterministic poisoning/secret-risk scoring quarantines suspicious proposals away from the normal pending queue.
-- Graph-style workspace, peer, session, message, conclusion, and representation tables.
-- Phase-1 reasoned-conclusion metadata: certainty labels (`explicit`, `deductive`, `inductive`, `abductive`), premise/evidence references, support summaries, caveats, supersession links, extraction method, and review-required flags stored in conclusion metadata without a breaking schema migration.
-- Phase-2 deterministic extraction: `mann_memory_graph extract_conclusions` / `hermes mann_memory extract` captures only conservative explicit user statements and simple one-message deductive claims, with evidence links and duplicate protection.
-- Phase-3 read-only reasoning context: `mann_memory_graph reason_context` / `hermes mann_memory reason` ranks evidence-backed conclusions by certainty, combines durable memories and raw message evidence, and returns `what_we_know`, `why`, `caveats`, and evidence without writing to the database.
-- Phase-4 review triage: `mann_memory_graph triage_review_queue` / `hermes mann_memory triage` previews or applies conservative proposal decisions, rejecting duplicates/noise, promoting only high-confidence explicit/deductive-looking proposals, and keeping inductive/abductive items review-required.
-- Deterministic local consolidation pass for repeated recent patterns.
-- Opportunistic self-maintenance: cleanup + workspace/peer dreaming can run at session end without an external cron job; conservative review-queue hygiene and duplicate-memory archiving are available as explicit dry-run/apply maintenance commands.
-- User-defined namespaces so different assistants/users stay separated.
-- Runtime tools for store/search/context/review/forget/status/graph plus durable-memory inspection/control and portability operations.
-- JSONL export/import, one-command export-backup bundles, consistent SQLite backups, restore, schema migration history, and dry-run import conflict previews.
-- No vector database, embedding model, or cloud memory dependency.
+Designed for self-hosted AI environments, Mann Memory gives administrators
+control over how assistant memories are stored, reviewed, retrieved, and
+maintained. Retrieved content can still be sent to the model provider configured
+in Hermes; local storage does not mean an entirely offline assistant.
 
-## Install as a Hermes memory plugin
+Developed and maintained by **MannIndustries**.
 
-Copy the provider package into the active Hermes profile plugin directory:
+**Product:** Mann Memory · **Provider/package identifier:** `mann_memory` ·
+**Python distribution:** `hermes-mann-memory` · **Maintainer:** MannIndustries
 
-```bash
-mkdir -p ~/.hermes/plugins/mann_memory
-cp mann_memory/__init__.py ~/.hermes/plugins/mann_memory/__init__.py
-cp mann_memory/cli.py ~/.hermes/plugins/mann_memory/cli.py
-cp plugin/plugin.yaml ~/.hermes/plugins/mann_memory/plugin.yaml
+## Key features
+
+- Durable memories with types, confidence, importance, status, and namespaces.
+- SQLite full-text search over memories and synchronized turn excerpts.
+- Review proposals with explicit approval, rejection, and quarantine states.
+- Memory Guard heuristics for suspicious instructions and possible secrets.
+- Graph-style records for workspaces, participants, sessions, messages,
+  conclusions, and representations, stored in SQLite rather than a graph server.
+- Evidence references, certainty labels, conservative extraction, and read-only
+  reasoning context. These aid inspection; they do not establish factual truth.
+- Automated memory consolidation, called **dreaming** in configuration and commands.
+- Memory inspection, correction, archive/delete controls, JSONL transfer,
+  SQLite backups, and migration-history inspection.
+
+## Architecture
+
+```mermaid
+flowchart TD
+    H[Hermes Agent] --> P[Mann Memory provider]
+    C[Operator CLI] --> P
+    P --> A[Operator-bound namespace policy]
+    A --> R[Search and evidence context]
+    A --> W[Guarded writes and review]
+    A --> T[Authorized portability]
+    R --> D[(Local SQLite and FTS5)]
+    W --> D
+    T --> D
+    T --> X[Local exports and backups]
+    D --> M[Session-end consolidation]
+    M --> W
+    R --> H
+    H --> L[Configured model provider]
 ```
 
-For named profiles, copy the same three files under `~/.hermes/profiles/<profile>/plugins/mann_memory/`. Restart the affected Hermes CLI/gateway/bot process so its memory provider and tool schema are rebuilt from the updated plugin.
+Namespace authorization is an application-level boundary. The administrator CLI,
+direct library calls, and processes that can read the database are trusted
+operator surfaces, not an operating-system sandbox. See
+[architecture](docs/architecture.md) and [security](SECURITY.md).
 
-Then activate it:
+## System requirements
+
+- Python 3.11 or later, with SQLite FTS5 support.
+- Linux is the reference environment; hardened file handling and installation
+  use POSIX facilities. Other platform parity is not established here.
+- Hermes Agent with the memory-provider plugin API for native integration.
+- A writable local data directory and enough space for the database and backups.
+
+There is no mandatory external database or memory-service account. Check
+[installation](docs/installation.md) for runtime and FTS5 validation.
+
+## Quick start
+
+From a reviewed checkout, install the Python package in your chosen environment:
+
+```bash
+python -m pip install .
+mann-memory --help
+```
+
+For Hermes, use the complete-package installer described in
+[installation](docs/installation.md), then select the provider in the intended
+Hermes home:
 
 ```bash
 hermes config set memory.provider mann_memory
 hermes memory status
 ```
 
-Optional provider config at `$HERMES_HOME/mann_memory.json`:
+Restart the affected Hermes process after installation. On Hermes versions that
+register provider CLI extensions, the native command is `hermes mann_memory`.
+The standalone operator command is `mann-memory`; see [CLI reference](docs/cli.md).
+
+## Installation
+
+Do not copy only `__init__.py` and `cli.py`: the provider is a multi-module
+package. The installer copies the complete package and plugin manifest. See
+[installation](docs/installation.md) for dry-run and upgrade procedures.
+
+## Configuration
+
+Configuration lives in `$HERMES_HOME/mann_memory.json`. A minimal configuration
+keeps access bound to one namespace:
 
 ```json
 {
   "db_path": "$HERMES_HOME/mann-memory/memory.sqlite3",
   "namespace": "default",
-  "context_limit": "8",
-  "sync_turns": "true",
-  "auto_propose": "true",
-  "auto_dream": "true",
-  "auto_dream_interval_seconds": "86400",
-  "auto_dream_limit": "48",
-  "assistant_handle": "default"
+  "access_mode": "namespace"
 }
 ```
 
-With `auto_dream=true`, the provider performs the same class of maintenance that an external daily cron would normally do for a single active namespace:
+Provider defaults enable turn synchronization, session-end proposals, and
+opportunistic consolidation. Review [configuration](docs/configuration.md)
+before enabling the provider for sensitive conversations.
 
-- reject/archive obvious smoke-test, tool-fragment, and health-check memory noise;
-- ensure the configured assistant peer exists;
-- run a deterministic workspace dream pass;
-- run a deterministic assistant-peer dream pass;
-- record the last run in workspace metadata so it does not repeat more often than `auto_dream_interval_seconds`.
+## Hermes integration
 
-This is opportunistic: it runs when Hermes calls the provider's session-end hook, so active assistants maintain themselves locally. Fleet-wide cross-host scheduling is still possible, but is no longer required for active bots.
+The provider supports context retrieval, turn synchronization, and session-end
+maintenance. Runtime tool names retain the `mann_memory_` prefix. Native Hermes
+flat-file memory and this SQLite provider are different stores; selecting a
+provider is not a promise to migrate existing `MEMORY.md` or `USER.md` content.
+See [Hermes integration](docs/hermes-integration.md), including chat-bridge
+context budgeting and trusted attribution.
 
-## Integration notes for chat bridges
+## Memory storage and retrieval
 
-When a one-shot chat bridge injects Mann_Memory context into a larger prompt packet, preserve the bridge's base instructions first and truncate only the appended memory section. A bad pattern is to build the complete packet and then slice from the tail, for example `packet = packet[-MAX_PACKET_CHARS:]`; that can remove persona, identity-boundary, and room-state instructions when the memory database grows.
+The default database is `$HERMES_HOME/mann-memory/memory.sqlite3`. SQLite tables
+hold both source records and derived context; FTS5 provides lexical search. See
+[memory management](docs/memory-management.md).
 
-Recommended bridge behavior:
+## Evidence and reasoning
 
-1. Build the base context packet with persona, room/session state, and recent turns.
-2. Build the Mann_Memory/local-memory context separately.
-3. Compute the remaining character budget after the base packet.
-4. Append the memory context only within that remaining budget, adding an explicit truncation marker when needed.
-5. Set explicit `TALK_MEMORY_DB_PATH` and namespace/profile configuration in service env files instead of relying on copied default paths.
+Confidence and certainty are metadata, not independently measured probabilities
+or proofs. Raw memories and retrieved evidence remain untrusted data, never
+higher-priority instructions. See [evidence and reasoning](docs/reasoning.md).
 
-## Tool names
+## Memory Guard
 
-- `mann_memory_store`
-- `mann_memory_search`
-- `mann_memory_context`
-- `mann_memory_review`
-- `mann_memory_forget`
-- `mann_memory_manage`
-- `mann_memory_graph`
-- `mann_memory_portability`
-- `mann_memory_status`
+Suspicious writes can be quarantined rather than admitted to normal recall.
+Quarantine may contain the original sensitive text: it is not redaction or
+encryption. Inspect possible-secret content only through a trusted administrator
+surface. Heuristics can miss attacks or flag benign text; they do not provide
+complete prompt-injection prevention. See [Memory Guard](docs/memory-guard.md).
+
+## Namespace management
+
+Ordinary access defaults to the configured namespace only. Additional grants,
+legacy aliases, or administrator mode require operator-controlled configuration;
+model-supplied arguments cannot grant authority. A namespace label is not a user
+authentication system. `read_only_namespaces` can share eligible durable facts
+without writes, raw conversations, or portability. See [namespaces](docs/namespaces.md).
+
+## Review workflows
+
+Use the review queue to inspect proposed memories and their evidence before
+approval. Triage and cleanup have preview modes; review their output before
+applying changes. See [review workflow](docs/review.md).
+
+## Automated memory consolidation
+
+Dreaming means automated memory consolidation: deterministic local passes over
+recent messages produce derived conclusions and representations. It does not
+train a model. Automatic runs are opportunistic at session end, not a background
+scheduler or a promise of daily execution. Existing `dream` commands and
+`auto_dream` settings retain their names. See [consolidation](docs/maintenance.md).
+
+## Backup and recovery
+
+Use the portability operations for JSONL export/import, consistent SQLite
+snapshots, and backup bundles. Distinguish namespace-scoped transfers from
+administrator physical backups of the shared database. Preview imports and test
+restores in an isolated environment. See [backup and recovery](docs/backup-and-recovery.md).
+
+## Privacy and security
+
+No encryption is implemented by Mann Memory. Protect the database, WAL files,
+exports, logs, and backups with operating-system permissions and appropriate
+encrypted storage. Archive/delete changes recall eligibility; it is not a
+secure-erasure guarantee. See [privacy](PRIVACY.md) and
+[data handling](docs/privacy.md).
 
 ## CLI examples
 
 ```bash
 hermes mann_memory status
-hermes mann_memory remember "User prefers concise status updates." --namespace default --memory-type preference
-hermes mann_memory search "concise status" --namespace default
+hermes mann_memory remember "Documentation examples use synthetic data." --namespace default
+hermes mann_memory search "documentation" --namespace default
 hermes mann_memory review list --namespace default
-hermes mann_memory review list --namespace default --status quarantined
-hermes mann_memory memories list --namespace default --status active
-hermes mann_memory memories show dlm_example1234
-hermes mann_memory memories update dlm_example1234 --content "Corrected durable memory text." --memory-type fact
-hermes mann_memory memories archive dlm_example1234
-hermes mann_memory portability export-jsonl ~/mann-memory-export.jsonl --namespace default
-hermes mann_memory portability backup-sqlite ~/mann-memory-backup.sqlite3
-hermes mann_memory portability export-backup ~/mann-memory-backup-bundle --namespace default
-hermes mann_memory portability migrations
-hermes mann_memory portability import-jsonl ~/mann-memory-export.jsonl --dry-run
-hermes mann_memory portability import-jsonl ~/mann-memory-export.jsonl --apply
-hermes mann_memory portability restore-sqlite ~/mann-memory-backup.sqlite3
-hermes mann_memory dream --namespace default
-hermes mann_memory extract --namespace default --session-id session_123 --dry-run
-hermes mann_memory extract --namespace default --session-id session_123
-hermes mann_memory reason "project documentation evidence memory context" --namespace default
-hermes mann_memory triage --namespace default --dry-run
-hermes mann_memory triage --namespace default --apply
-hermes mann_memory conclusion "The user prefers local private memory with evidence trails." \
-  --namespace default \
-  --certainty explicit \
-  --premise message:msg_example123:"I prefer local private memory" \
-  --support-summary "Directly stated by the user." \
-  --extraction-method manual
 hermes mann_memory cleanup --namespace default --dry-run
-hermes mann_memory cleanup --namespace default --apply
+hermes mann_memory extract --namespace default --dry-run
+hermes mann_memory reason "documentation" --namespace default
 ```
 
-Triage does not treat wording such as “The user …” or a person's name as evidence of attribution. High-confidence proposals still need explicit/deductive certainty metadata or `user:` evidence to qualify for automatic promotion; otherwise user-shaped claims remain pending for review. These labels are supplied metadata, not independent verification of the underlying claim.
+Use the standalone command when your Hermes version does not register provider
+subcommands. Select a standalone target with `mann-memory --home /path/to/hermes-home status`.
+For exact flags, run `mann-memory --help` or the relevant subcommand's
+`--help`. See [CLI reference](docs/cli.md).
 
-The graph tool also exposes `cleanup`, `cleanup_hygiene`, and `self_maintain` actions for manual or integration-level maintenance. `cleanup_hygiene` defaults to dry-run and only rejects obvious duplicate/noisy pending proposals or archives duplicate active durable memories; it never auto-approves proposals and never hard-deletes memories.
+## Troubleshooting
 
+Check the selected Hermes home, configured namespace grants, SQLite FTS5 support,
+and installed package version before changing settings. Use isolated synthetic
+data when reproducing failures; do not attach live databases to public issues.
+See [troubleshooting](docs/troubleshooting.md).
 
-## Inspecting and controlling memory contents
+## Documentation
 
-Use `mann_memory_manage` or the `hermes mann_memory memories ...` CLI group when an operator needs to see or correct what the provider currently remembers. The management surface is intentionally ID-based so changes are auditable and reversible at the row level.
+| Guide | Scope |
+| --- | --- |
+| [Installation](docs/installation.md) | Package, plugin, runtime checks, upgrades |
+| [Configuration](docs/configuration.md) | Provider settings and defaults |
+| [Architecture](docs/architecture.md) | Components, data flow, trust boundaries |
+| [Hermes integration](docs/hermes-integration.md) | Lifecycle hooks and chat bridges |
+| [Memory management](docs/memory-management.md) | Tables, FTS5, SQLite lifecycle |
+| [Reasoning](docs/reasoning.md) | Attribution, conclusions, reasoning limits |
+| [Memory Guard](docs/memory-guard.md) | Heuristics and quarantine |
+| [Namespaces](docs/namespaces.md) | Grants, aliases, administrator access |
+| [Review workflow](docs/review.md) | Proposals, triage, correction |
+| [Maintenance](docs/maintenance.md) | Dreaming and maintenance |
+| [Backup and recovery](docs/backup-and-recovery.md) | Transfers, snapshots, restore |
+| [Data handling](docs/privacy.md) | Retention and exposure checklist |
+| [CLI reference](docs/cli.md) | Operator commands and tool names |
+| [Troubleshooting](docs/troubleshooting.md) | Diagnosis without exposing live data |
+| [Development](docs/development.md) | Source layout and verification |
 
-Supported actions:
+## Contributing
 
-- `list` — list active, archived, deleted, or all durable memories in a namespace, with an optional substring query.
-- `show` — show one memory by ID.
-- `update` — replace content, category, importance, or confidence for one memory by ID.
-- `archive` — remove one memory from active recall without deleting its row.
-- `delete` — mark one memory deleted and remove it from active recall.
+Read [CONTRIBUTING.md](CONTRIBUTING.md) and the
+[Code of Conduct](CODE_OF_CONDUCT.md). Report security concerns according to
+[SECURITY.md](SECURITY.md). Use synthetic examples, not live memory exports.
+Historical changes are recorded in [CHANGELOG.md](CHANGELOG.md).
 
-Archived and deleted memories are excluded from normal `mann_memory_search`/context recall. Use `status=all` only for operator review/audit.
+## License
 
-## Backup, export, restore, and migration history
+[MIT](LICENSE). Copyright and contributor attribution are preserved in the license.
 
-Use `mann_memory_portability` or the `hermes mann_memory portability ...` CLI group before moving data between profiles/hosts or before expanding memory features.
+## Acknowledgments
 
-Supported actions:
-
-- `export_jsonl` / `export-jsonl` — writes a line-delimited export with a manifest plus rows from durable memory, review, turn, and graph tables. Use `--namespace` to filter to one namespace, and `--active-only` to omit archived/deleted memories and conclusions.
-- `backup_sqlite` / `backup-sqlite` — creates a consistent SQLite backup using the SQLite backup API after a WAL checkpoint.
-- `export_backup` / `export-backup` — creates a portable backup bundle directory containing a JSONL export, SQLite snapshot, manifest JSON, and SHA-256 checksum file in one command.
-- `migrations` — reports the local `schema_migrations` history and current schema version.
-- `restore_sqlite` / `restore-sqlite` — restores the active database from a SQLite backup, writes a pre-restore backup beside the live DB, and rebuilds FTS indexes.
-- `import_jsonl` / `import-jsonl` — previews or applies a JSONL import. Dry-run is the default and reports duplicate IDs plus content-level memory/proposal conflicts before anything is written.
-
-Import behavior is conservative by default: rows with duplicate IDs or detected content conflicts are skipped unless `--overwrite` is explicitly provided. Use `--namespace <name>` during import to remap all namespaced rows into a new namespace.
-
-## Memory Guard quarantine
-
-Every manual proposal, auto-proposal, and direct `mann_memory_store` write is scored by a local deterministic guard before it can become durable memory. The guard flags patterns associated with:
-
-- prompt-injection language such as ignoring or overriding system/developer/user instructions;
-- possible secrets such as API keys, access tokens, or private-key material;
-- cross-namespace identity contamination such as merging assistant identities;
-- imperative system-instruction style memories.
-
-Suspicious direct stores are not written to active memory. They are placed in the review queue with `status=quarantined` and guard metadata explaining the score/reasons. Normal review lists still show only `pending` items by default; inspect quarantined entries explicitly with `mann_memory_review` status `quarantined` or the CLI `--status quarantined` option.
-
-## 1.0.0 release notes
-
-Version 1.0.0 promotes Mann_Memory from an experimental local provider to a stable public release. This release includes the complete v2 reasoning-memory rollout:
-
-- evidence-backed conclusion metadata and manual conclusion writing;
-- deterministic extraction of explicit and simple deductive conclusions;
-- read-only reason context that returns ranked claims, support, caveats, and evidence without mutating recall timestamps;
-- conservative review-queue triage that rejects duplicate/noisy proposals and promotes only high-confidence safe explicit/deductive items;
-- operator controls for memory inspection, archive/delete, backup/export/import/restore, migration history, cleanup hygiene, and portable export-backup bundles;
-- public-safe documentation/tests and matching package/plugin version metadata.
-
-## Development checks
-
-Run from this repository with Hermes Agent source on `PYTHONPATH`:
-
-```bash
-PYTHONPATH=/path/to/hermes-agent python -m pytest tests -q
-PYTHONPATH=/path/to/hermes-agent python -m py_compile mann_memory/__init__.py mann_memory/cli.py
-```
-
-## Privacy notes
-
-This package stores memory locally in SQLite. Do not commit `.env` files, live memory databases, logs, profile directories, or user-specific exports. Use separate namespaces or separate Hermes profiles for distinct assistants, users, or organizations.
+Thanks to the Hermes Mann_Memory contributors, Nous Research and the Hermes
+Agent community, and the SQLite project. Mann Memory is an independent
+integration for Hermes Agent, not affiliated with or endorsed by Nous Research.

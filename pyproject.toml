@@ -1,20 +1,44 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "hermes-mann-memory"
-version = "1.0.0"
-description = "Mann_Memory SQLite/FTS5 memory provider for Hermes Agent with review workflow, Memory Guard quarantine, namespaces, graph context, memory inspection/control, portability backup/export/import, and deterministic consolidation, conservative cleanup hygiene."
+version = "1.1.0"
+description = "Local-first persistent memory provider for Hermes Agent, featuring SQLite full-text retrieval, evidence-based reasoning, memory review, namespace isolation, automated maintenance, and data portability."
 readme = "README.md"
 requires-python = ">=3.11"
-license = {text = "MIT"}
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [{name = "Hermes Mann_Memory contributors"}]
-keywords = ["hermes-agent", "memory", "sqlite", "fts5", "local-first"]
+maintainers = [{name = "MannIndustries"}]
+keywords = ["mann-memory", "hermes-agent", "ai-memory", "agent-memory", "persistent-memory", "sqlite", "fts5", "local-first", "self-hosted", "knowledge-graph", "data-portability"]
 classifiers = [
   "Programming Language :: Python :: 3",
-  "License :: OSI Approved :: MIT License",
+  "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+  "Operating System :: POSIX",
 ]
+
+[project.urls]
+Homepage = "https://github.com/robertlmann02/hermes-local-sqlite-memory"
+Repository = "https://github.com/robertlmann02/hermes-local-sqlite-memory"
+Documentation = "https://github.com/robertlmann02/hermes-local-sqlite-memory/tree/main/docs"
+Issues = "https://github.com/robertlmann02/hermes-local-sqlite-memory/issues"
+Changelog = "https://github.com/robertlmann02/hermes-local-sqlite-memory/blob/main/CHANGELOG.md"
+Security = "https://github.com/robertlmann02/hermes-local-sqlite-memory/security/policy"
+
+[project.scripts]
+mann-memory = "mann_memory.cli:main"
+
+[project.entry-points."hermes_agent.memory_providers"]
+mann_memory = "mann_memory:LocalSQLiteMemoryProvider"
 
 [tool.setuptools.packages.find]
 include = ["mann_memory*"]
+
+[tool.setuptools.package-data]
+mann_memory = ["plugin.yaml", "LICENSE"]
