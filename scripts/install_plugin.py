@@ -1,4 +1,4 @@
-"""Source-checkout entrypoint for the complete Mann Memory installer."""
+"""Source-checkout entrypoint for the complete Hermes Local Mann Memory installer."""
 from pathlib import Path
 import sys
 

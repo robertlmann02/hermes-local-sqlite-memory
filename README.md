@@ -1,10 +1,10 @@
-# Mann Memory
+# Hermes Local Mann Memory
 
 Persistent local memory for Hermes Agent.
 
 ## Overview
 
-Mann Memory is an open-source, local-first memory provider that extends Hermes
+Hermes Local Mann Memory is an open-source, local-first memory provider that extends Hermes
 Agent with persistent knowledge storage, contextual retrieval, evidence-based
 memory management, and automated memory consolidation.
 
@@ -13,14 +13,14 @@ requiring an external vector database, embedding model, or cloud memory service.
 It supports configurable namespaces, review workflows, memory protection
 controls, structured knowledge relationships, and portable backup and recovery.
 
-Designed for self-hosted AI environments, Mann Memory gives administrators
+Designed for self-hosted AI environments, Hermes Local Mann Memory gives administrators
 control over how assistant memories are stored, reviewed, retrieved, and
 maintained. Retrieved content can still be sent to the model provider configured
 in Hermes; local storage does not mean an entirely offline assistant.
 
 Developed and maintained by **MannIndustries**.
 
-**Product:** Mann Memory · **Provider/package identifier:** `mann_memory` ·
+**Product:** Hermes Local Mann Memory · **Provider/package identifier:** `mann_memory` ·
 **Python distribution:** `hermes-mann-memory` · **Maintainer:** MannIndustries
 
 ## Key features
@@ -41,7 +41,7 @@ Developed and maintained by **MannIndustries**.
 
 ```mermaid
 flowchart TD
-    H[Hermes Agent] --> P[Mann Memory provider]
+    H[Hermes Agent] --> P[Hermes Local Mann Memory provider]
     C[Operator CLI] --> P
     P --> A[Operator-bound namespace policy]
     A --> R[Search and evidence context]
@@ -184,7 +184,7 @@ restores in an isolated environment. See [backup and recovery](docs/backup-and-r
 
 ## Privacy and security
 
-No encryption is implemented by Mann Memory. Protect the database, WAL files,
+No encryption is implemented by Hermes Local Mann Memory. Protect the database, WAL files,
 exports, logs, and backups with operating-system permissions and appropriate
 encrypted storage. Archive/delete changes recall eligibility; it is not a
 secure-erasure guarantee. See [privacy](PRIVACY.md) and
@@ -248,5 +248,5 @@ Historical changes are recorded in [CHANGELOG.md](CHANGELOG.md).
 ## Acknowledgments
 
 Thanks to the Hermes Mann_Memory contributors, Nous Research and the Hermes
-Agent community, and the SQLite project. Mann Memory is an independent
+Agent community, and the SQLite project. Hermes Local Mann Memory is an independent
 integration for Hermes Agent, not affiliated with or endorsed by Nous Research.

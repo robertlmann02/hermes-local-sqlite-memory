@@ -1,6 +1,6 @@
 # Privacy
 
-Mann Memory stores data locally in SQLite. It does not require a hosted memory
+Hermes Local Mann Memory stores data locally in SQLite. It does not require a hosted memory
 service, vector database, embedding provider, or cloud account. Local storage is
 not a promise that all assistant processing stays on the device.
 
@@ -21,7 +21,7 @@ than treating the provider's local database as an end-to-end privacy guarantee.
 
 ## Protection and retention
 
-Mann Memory does not implement encryption. Protect database files, SQLite
+Hermes Local Mann Memory does not implement encryption. Protect database files, SQLite
 sidecars, logs, exports, and backups with restricted permissions and appropriate
 encrypted storage. Quarantine may contain original sensitive text; it is not a
 secret vault or a redaction mechanism.

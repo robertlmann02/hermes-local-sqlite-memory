@@ -2,7 +2,7 @@
 
 ## Choose the runtime and target
 
-Mann Memory requires Python 3.11+ and SQLite with FTS5. Linux is the reference
+Hermes Local Mann Memory requires Python 3.11+ and SQLite with FTS5. Linux is the reference
 environment. Hardened file handling and installer locking use POSIX facilities;
 do not assume Windows or macOS parity. Native integration also
 requires Hermes Agent's memory-provider plugin API. Use the Python environment

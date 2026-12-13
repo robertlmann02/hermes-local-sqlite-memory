@@ -1,4 +1,4 @@
-"""Explicit, atomic installation of the complete Mann Memory plugin package.
+"""Explicit, atomic installation of the complete Hermes Local Mann Memory plugin package.
 
 This module never changes provider configuration or starts/restarts Hermes.
 """
@@ -113,7 +113,7 @@ def install_plugin(home: Path, *, apply: bool = False, source: Path | None = Non
 
 
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(description="Install the complete Mann Memory plugin without changing configuration or restarting services")
+    parser = argparse.ArgumentParser(description="Install the complete Hermes Local Mann Memory plugin without changing configuration or restarting services")
     parser.add_argument("--home", type=Path, default=Path(os.environ.get("HERMES_HOME", str(Path.home() / ".hermes"))),
                         help="Explicit target Hermes home")
     parser.add_argument("--apply", action="store_true", help="Apply the code update after reviewing the dry-run; arrange restart separately")

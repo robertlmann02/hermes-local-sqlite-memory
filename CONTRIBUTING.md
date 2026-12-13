@@ -1,6 +1,6 @@
 # Contributing
 
-Mann Memory is maintained by MannIndustries with credit to the Hermes
+Hermes Local Mann Memory is maintained by MannIndustries with credit to the Hermes
 Mann_Memory contributors. Contributions should preserve the public provider
 identifier `mann_memory`, the `hermes-mann-memory` distribution identity, existing
 attribution, and the MIT license unless an intentional change is agreed.

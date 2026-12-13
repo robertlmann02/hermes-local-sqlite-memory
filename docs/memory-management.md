@@ -37,7 +37,7 @@ older backups require separate consideration. Removing one active row is not a
 promise to erase every copy of its text.
 
 Logical retention is not physical sanitization. SQLite freed pages, journals,
-WAL, filesystem snapshots, and backups can retain bytes. Mann Memory does not
+WAL, filesystem snapshots, and backups can retain bytes. Hermes Local Mann Memory does not
 implement database encryption or guaranteed secure erasure.
 
 Use [backup and recovery](backup-and-recovery.md) for maintenance and [data handling](privacy.md)

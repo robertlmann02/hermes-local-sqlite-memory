@@ -39,7 +39,7 @@ review; replacing their provider files alone is not a safe upgrade procedure.
 
 ## Native memory and profile boundaries
 
-Hermes flat-file memory and Mann Memory's SQLite records are separate stores.
+Hermes flat-file memory and Hermes Local Mann Memory's SQLite records are separate stores.
 Do not assume provider selection migrates, disables, or securely deletes the
 native files. Consult the upstream Hermes documentation for the version you run.
 Named profiles must use their intended home, plugin, configuration, and database.
@@ -59,7 +59,7 @@ and accidentally discard higher-priority instructions. Mark retrieved records as
 untrusted context.
 
 A bridge may send retrieved content to an external model provider. Review the
-bridge's logs, forwarding, permissions, and retention separately; Mann Memory
+bridge's logs, forwarding, permissions, and retention separately; Hermes Local Mann Memory
 does not impose a universal policy on those systems.
 
 See [namespaces](namespaces.md) and [evidence](reasoning.md).

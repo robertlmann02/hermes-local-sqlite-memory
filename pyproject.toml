@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "hermes-mann-memory"
 version = "1.1.0"
-description = "Local-first persistent memory provider for Hermes Agent, featuring SQLite full-text retrieval, evidence-based reasoning, memory review, namespace isolation, automated maintenance, and data portability."
+description = "Hermes Local Mann Memory: local-first persistent memory provider for Hermes Agent, featuring SQLite full-text retrieval, evidence-based reasoning, memory review, namespace isolation, automated maintenance, and data portability."
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"

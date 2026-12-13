@@ -21,6 +21,8 @@
 
 ### Changed
 
+- Rename the product presentation to **Hermes Local Mann Memory**, preserving
+  repository URLs, package/provider/CLI identifiers, storage paths, and memory data.
 - Separate the provider into focused security, permissions, database, portability,
   reasoning, and lifecycle modules while preserving public identifiers.
 - Use the configured bound namespace when CLI `--namespace` is omitted; reject

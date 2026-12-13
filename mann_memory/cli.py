@@ -1,4 +1,4 @@
-"""Command-line interfaces for Mann Memory."""
+"""Command-line interfaces for Hermes Local Mann Memory."""
 from __future__ import annotations
 
 import argparse
@@ -191,7 +191,7 @@ def mann_memory_command(args):
 def register_cli(subparser) -> None:
     subs = subparser.add_subparsers(dest="mann_memory_command")
 
-    status = subs.add_parser("status", help="Show Mann Memory status and authorized record counts")
+    status = subs.add_parser("status", help="Show Hermes Local Mann Memory status and authorized record counts")
     status.set_defaults(func=mann_memory_command)
 
     search = subs.add_parser("search", help="Search local memories")
@@ -301,7 +301,7 @@ def register_cli(subparser) -> None:
 
     portability = subs.add_parser("portability", help="Export, back up, restore, import, and inspect migrations")
     portability_subs = portability.add_subparsers(dest="portability_action", required=True)
-    export_jsonl = portability_subs.add_parser("export-jsonl", help="Export authorized Mann Memory records as JSONL")
+    export_jsonl = portability_subs.add_parser("export-jsonl", help="Export authorized Hermes Local Mann Memory records as JSONL")
     export_jsonl.set_defaults(portability_action="export_jsonl", func=mann_memory_command)
     export_jsonl.add_argument("path", type=Path)
     export_jsonl.add_argument("--namespace", default=None, help="Optional namespace filter")
@@ -334,7 +334,7 @@ def register_cli(subparser) -> None:
 
 def main(argv=None) -> int:
     """Run the standalone interface; native Hermes registration remains supported."""
-    parser = argparse.ArgumentParser(prog="mann-memory", description="Mann Memory: local-first persistent AI memory")
+    parser = argparse.ArgumentParser(prog="mann-memory", description="Hermes Local Mann Memory: local-first persistent AI memory")
     parser.add_argument("--home", type=Path,
                         default=Path(os.environ.get("HERMES_HOME", str(Path.home() / ".hermes"))),
                         help="Selected Hermes home (no gateway is started)")
