@@ -1,6 +1,6 @@
 name: mann_memory
 version: 1.1.0
-description: "Hermes Local Mann Memory: a local-first SQLite/FTS5 persistent AI memory provider, developed and maintained by MannIndustries."
+description: "Mann Memory: a local-first SQLite/FTS5 persistent AI memory provider, developed and maintained by MannIndustries."
 hooks:
   - sync_turn
   - on_session_end

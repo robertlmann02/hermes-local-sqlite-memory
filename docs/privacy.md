@@ -23,7 +23,7 @@ memory, session storage, and bridge logging separately.
 - Filesystem snapshots and external backup services.
 - Hermes prompts and the configured model provider's systems after retrieval.
 
-Hermes Local Mann Memory does not implement encryption. Use restricted filesystem access and
+Mann Memory does not implement encryption. Use restricted filesystem access and
 appropriate encrypted storage. Do not put secrets in CLI arguments: shell history
 and process listings can expose them before any guard sees the text.
 

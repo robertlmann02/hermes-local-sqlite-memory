@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="512" height="512" viewBox="0 0 512 512" role="img" aria-labelledby="title desc"><title id="title">Mann Memory</title><desc id="desc">Intelligent memory. Meaningful continuity. Developed and maintained by MannIndustries.</desc><rect width="512" height="512" fill="#12161C"/><g transform="translate(80,80) scale(1.375)" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<path d="M128 20 L222 74 V182 L128 236 L34 182 V74 L96 38" stroke="#A7B0BA" stroke-width="10"/>
+<path d="M70 169 V91 L128 145 L186 91 V169" stroke="#E87924" stroke-width="13"/>
+<path d="M70 169 L128 202 L186 169 M128 145 V202" stroke="#A7B0BA" stroke-width="7"/>
+<g fill="#E87924" stroke="none"><circle cx="70" cy="91" r="12"/><circle cx="128" cy="145" r="13"/><circle cx="186" cy="91" r="12"/><circle cx="128" cy="202" r="10"/></g>
+<g fill="#A7B0BA" stroke="none"><circle cx="70" cy="169" r="10"/><circle cx="186" cy="169" r="10"/><circle cx="128" cy="20" r="9"/></g></g></svg>

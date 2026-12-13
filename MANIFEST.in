@@ -2,6 +2,7 @@ include LICENSE README.md CHANGELOG.md SECURITY.md PRIVACY.md CONTRIBUTING.md CO
 include plugin/plugin.yaml
 include mann_memory/LICENSE mann_memory/plugin.yaml
 recursive-include docs *.md
+recursive-include branding *.md *.txt *.svg *.png *.py
 recursive-include scripts *.py
 recursive-include benchmarks *.py
 include benchmarks/results/intelligence-baseline.json benchmarks/results/storage-baseline.json

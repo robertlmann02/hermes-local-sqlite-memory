@@ -1,6 +1,6 @@
 # Reasoning and evidence
 
-Hermes Local Mann Memory distinguishes stored content, source attribution, and derived claims.
+Mann Memory distinguishes stored content, source attribution, and derived claims.
 An evidence link makes a claim inspectable; it does not make the claim true.
 
 ## Conclusion metadata

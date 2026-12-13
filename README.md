@@ -1,10 +1,22 @@
-# Hermes Local Mann Memory
+# Mann Memory
 
-Persistent local memory for Hermes Agent.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="branding/banners/readme-banner-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="branding/banners/readme-banner-light.svg">
+  <img alt="Mann Memory — Intelligent memory. Meaningful continuity. Developed and maintained by MannIndustries." src="branding/banners/readme-banner-light.png" width="1200" height="360">
+</picture>
+
+**Intelligent memory. Meaningful continuity.**
+
+Intelligent local-first memory for AI assistants.
+
+[![License: MIT](https://img.shields.io/badge/License-MIT-E87924.svg)](LICENSE)
+[![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-20252B.svg)](pyproject.toml)
+[![CI](https://github.com/robertlmann02/hermes-local-sqlite-memory/actions/workflows/ci.yml/badge.svg)](https://github.com/robertlmann02/hermes-local-sqlite-memory/actions/workflows/ci.yml)
 
 ## Overview
 
-Hermes Local Mann Memory is an open-source, local-first memory provider that extends Hermes
+Mann Memory is an open-source, local-first memory provider that extends Hermes
 Agent with persistent knowledge storage, contextual retrieval, evidence-based
 memory management, and automated memory consolidation.
 
@@ -13,14 +25,14 @@ requiring an external vector database, embedding model, or cloud memory service.
 It supports configurable namespaces, review workflows, memory protection
 controls, structured knowledge relationships, and portable backup and recovery.
 
-Designed for self-hosted AI environments, Hermes Local Mann Memory gives administrators
+Designed for self-hosted AI environments, Mann Memory gives administrators
 control over how assistant memories are stored, reviewed, retrieved, and
 maintained. Retrieved content can still be sent to the model provider configured
 in Hermes; local storage does not mean an entirely offline assistant.
 
 Developed and maintained by **MannIndustries**.
 
-**Product:** Hermes Local Mann Memory · **Provider/package identifier:** `mann_memory` ·
+**Product:** Mann Memory · **Provider/package identifier:** `mann_memory` ·
 **Python distribution:** `hermes-mann-memory` · **Maintainer:** MannIndustries
 
 ## Key features
@@ -41,7 +53,7 @@ Developed and maintained by **MannIndustries**.
 
 ```mermaid
 flowchart TD
-    H[Hermes Agent] --> P[Hermes Local Mann Memory provider]
+    H[Hermes Agent] --> P[Mann Memory provider]
     C[Operator CLI] --> P
     P --> A[Operator-bound namespace policy]
     A --> R[Search and evidence context]
@@ -184,7 +196,7 @@ restores in an isolated environment. See [backup and recovery](docs/backup-and-r
 
 ## Privacy and security
 
-No encryption is implemented by Hermes Local Mann Memory. Protect the database, WAL files,
+No encryption is implemented by Mann Memory. Protect the database, WAL files,
 exports, logs, and backups with operating-system permissions and appropriate
 encrypted storage. Archive/delete changes recall eligibility; it is not a
 secure-erasure guarantee. See [privacy](PRIVACY.md) and
@@ -240,6 +252,11 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) and the
 [Code of Conduct](CODE_OF_CONDUCT.md). Report security concerns according to
 [SECURITY.md](SECURITY.md). Use synthetic examples, not live memory exports.
 Historical changes are recorded in [CHANGELOG.md](CHANGELOG.md).
+Future presentation changes must follow the [brand guidelines](docs/BRAND_GUIDELINES.md)
+and [documentation style guide](docs/documentation-style-guide.md).
+See the [branding asset gallery](branding/README.md) for approved logo variations.
+
+**Remember. Understand. Evolve.**
 
 ## License
 
@@ -248,5 +265,5 @@ Historical changes are recorded in [CHANGELOG.md](CHANGELOG.md).
 ## Acknowledgments
 
 Thanks to the Hermes Mann_Memory contributors, Nous Research and the Hermes
-Agent community, and the SQLite project. Hermes Local Mann Memory is an independent
+Agent community, and the SQLite project. Mann Memory is an independent
 integration for Hermes Agent, not affiliated with or endorsed by Nous Research.

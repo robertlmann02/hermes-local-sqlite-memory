@@ -1,4 +1,4 @@
-"""Hermes Local Mann Memory compatibility engine for local SQLite/FTS5 storage.
+"""Mann Memory compatibility engine for local SQLite/FTS5 storage.
 
 The public facade composes bounded security, policy, database, portability and
 reasoning modules around this dependency-light engine. Existing helper names,
@@ -297,7 +297,7 @@ def _fts_query(query: str) -> str:
     """Build a forgiving FTS5 query from user text.
 
     Exact phrase matching is too brittle for recall ("private memory" should
-    match "private Hermes Local Mann Memory"). Use OR'd prefix tokens and keep syntax
+    match "private Mann Memory"). Use OR'd prefix tokens and keep syntax
     conservative so arbitrary user text cannot break MATCH parsing.
     """
     tokens = re.findall(r"[\w]+", query.lower())
@@ -1900,7 +1900,7 @@ def _extract_proposals_from_messages(messages: Iterable[Dict[str, Any]], namespa
 
 LOCAL_MEMORY_STORE_SCHEMA = {
     "name": "mann_memory_store",
-    "description": "Store an explicit durable memory in private Hermes Local Mann Memory. Use only for stable facts/preferences/decisions the user would expect remembered.",
+    "description": "Store an explicit durable memory in private Mann Memory. Use only for stable facts/preferences/decisions the user would expect remembered.",
     "parameters": {
         "type": "object",
         "properties": {
@@ -1931,7 +1931,7 @@ LOCAL_MEMORY_SEARCH_SCHEMA = {
 
 LOCAL_MEMORY_CONTEXT_SCHEMA = {
     "name": "mann_memory_context",
-    "description": "Return a concise context block for the current task from private Hermes Local Mann Memory.",
+    "description": "Return a concise context block for the current task from private Mann Memory.",
     "parameters": {
         "type": "object",
         "properties": {
@@ -1963,7 +1963,7 @@ LOCAL_MEMORY_REVIEW_SCHEMA = {
 
 LOCAL_MEMORY_FORGET_SCHEMA = {
     "name": "mann_memory_forget",
-    "description": "Archive/delete a specific private Hermes Local Mann Memory by ID.",
+    "description": "Archive/delete a specific private Mann Memory by ID.",
     "parameters": {
         "type": "object",
         "properties": {
@@ -2021,7 +2021,7 @@ LOCAL_MEMORY_HONCHO_SCHEMA = {
 
 LOCAL_MEMORY_MANAGE_SCHEMA = {
     "name": "mann_memory_manage",
-    "description": "Inspect and control durable Hermes Local Mann Memory contents: list, show, update, archive, or delete memories by ID.",
+    "description": "Inspect and control durable Mann Memory contents: list, show, update, archive, or delete memories by ID.",
     "parameters": {
         "type": "object",
         "properties": {
@@ -2043,7 +2043,7 @@ LOCAL_MEMORY_MANAGE_SCHEMA = {
 
 LOCAL_MEMORY_PORTABILITY_SCHEMA = {
     "name": "mann_memory_portability",
-    "description": "Backup, export, restore, import, and inspect schema migration history for private Hermes Local Mann Memory.",
+    "description": "Backup, export, restore, import, and inspect schema migration history for private Mann Memory.",
     "parameters": {
         "type": "object",
         "properties": {
@@ -2061,7 +2061,7 @@ LOCAL_MEMORY_PORTABILITY_SCHEMA = {
 
 LOCAL_MEMORY_STATUS_SCHEMA = {
     "name": "mann_memory_status",
-    "description": "Show private local Hermes Local Mann Memory database path and counts by namespace/status.",
+    "description": "Show private local Mann Memory database path and counts by namespace/status.",
     "parameters": {"type": "object", "properties": {}, "required": []},
 }
 
@@ -2141,11 +2141,11 @@ class LocalSQLiteMemoryProvider(MemoryProvider):
         self._store = _Store(Path(db_path))
         self._session_id = session_id or ""
         self._initialized = True
-        logger.info("Hermes Local Mann Memory initialized at %s", db_path)
+        logger.info("Mann Memory initialized at %s", db_path)
 
     def system_prompt_block(self) -> str:
         return (
-            "Hermes Local Mann Memory is active: private local SQLite memory with namespaces "
+            "Mann Memory is active: private local SQLite memory with namespaces "
             "default and user-defined workspaces. Use mann_memory_search/context before "
             "answering questions that depend on past context. Do not mix namespaces unless explicitly requested."
         )
@@ -2156,7 +2156,7 @@ class LocalSQLiteMemoryProvider(MemoryProvider):
         memories = self._store.search_memories(query, namespace=self._namespace, limit=self._context_limit)
         if not memories:
             return ""
-        lines = ["Relevant Hermes Local Mann Memory memories:"]
+        lines = ["Relevant Mann Memory memories:"]
         for m in memories[: self._context_limit]:
             lines.append(f"- [{m['id']}; {m['memory_type']}; {m['namespace']}] {m['content']}")
         return "\n".join(lines)
@@ -2201,7 +2201,7 @@ class LocalSQLiteMemoryProvider(MemoryProvider):
             # Raw tool/message archives remain out of scope for this local provider unless explicitly designed.
             _ = messages
         except Exception as e:
-            logger.warning("Hermes Local Mann Memory sync_turn failed: %s", e)
+            logger.warning("Mann Memory sync_turn failed: %s", e)
 
     def _maybe_auto_dream(self, reason: str = "session_end") -> None:
         if not self._store or not self._auto_dream:
@@ -2218,13 +2218,13 @@ class LocalSQLiteMemoryProvider(MemoryProvider):
             result["reason"] = reason
             self._store.record_auto_dream(self._namespace, result)
             logger.info(
-                "Hermes Local Mann Memory auto dream completed namespace=%s workspace_created=%s peer_created=%s",
+                "Mann Memory auto dream completed namespace=%s workspace_created=%s peer_created=%s",
                 self._namespace,
                 result.get("workspace_dream", {}).get("created_conclusions"),
                 result.get("peer_dream", {}).get("created_conclusions"),
             )
         except Exception as e:
-            logger.debug("Hermes Local Mann Memory auto dream skipped/failed: %s", e)
+            logger.debug("Mann Memory auto dream skipped/failed: %s", e)
 
     def on_session_end(self, messages: List[Dict[str, Any]]) -> None:
         if not self._store:
@@ -2234,7 +2234,7 @@ class LocalSQLiteMemoryProvider(MemoryProvider):
                 try:
                     self._store.add_proposal(**prop)
                 except Exception as e:
-                    logger.debug("Failed adding Hermes Local Mann Memory proposal: %s", e)
+                    logger.debug("Failed adding Mann Memory proposal: %s", e)
         self._maybe_auto_dream("session_end")
 
     def on_memory_write(self, action, target, content, metadata=None):
@@ -2252,7 +2252,7 @@ class LocalSQLiteMemoryProvider(MemoryProvider):
                 confidence=0.8, importance=0.75, metadata=metadata or {},
             )
         except Exception as e:
-            logger.debug("Failed mirroring built-in memory write to Hermes Local Mann Memory: %s", e)
+            logger.debug("Failed mirroring built-in memory write to Mann Memory: %s", e)
 
     def on_session_switch(self, new_session_id: str, *, parent_session_id: str = "", reset: bool = False, **kwargs) -> None:
         self._session_id = new_session_id or ""
@@ -2272,7 +2272,7 @@ class LocalSQLiteMemoryProvider(MemoryProvider):
 
     def handle_tool_call(self, tool_name: str, args: Dict[str, Any], **kwargs) -> str:
         if not self._store:
-            return tool_error("Hermes Local Mann Memory is not initialized")
+            return tool_error("Mann Memory is not initialized")
         try:
             if tool_name == "mann_memory_store":
                 content = args.get("content", "")
@@ -2468,7 +2468,7 @@ class LocalSQLiteMemoryProvider(MemoryProvider):
                 return tool_error("unknown portability action")
             if tool_name == "mann_memory_status":
                 return _json_result(status=self._store.counts())
-            return tool_error(f"Unknown Hermes Local Mann Memory tool: {tool_name}")
+            return tool_error(f"Unknown Mann Memory tool: {tool_name}")
         except Exception as e:
             return tool_error(str(e))
 

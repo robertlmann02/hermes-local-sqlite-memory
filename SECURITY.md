@@ -29,7 +29,7 @@ multi-tenant isolation mechanism.
 Memory Guard is heuristic screening, not complete prompt-injection prevention,
 secret redaction, or a factual verifier. Retrieved content remains untrusted.
 Checksums detect artifact changes relative to a manifest; they do not authenticate
-an export's author. Hermes Local Mann Memory implements no encryption or guaranteed secure
+an export's author. Mann Memory implements no encryption or guaranteed secure
 erasure.
 
 ## Operator precautions

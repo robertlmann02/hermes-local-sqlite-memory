@@ -7,7 +7,7 @@ import tomllib
 from mann_memory import LocalSQLiteMemoryProvider
 
 ROOT = Path(__file__).resolve().parents[1]
-PRODUCT = "Hermes Local Mann Memory"
+PRODUCT = "Mann Memory"
 
 
 def test_product_name_and_compatibility_metadata():

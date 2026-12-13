@@ -1,6 +1,6 @@
 # Architecture
 
-Hermes Local Mann Memory is an embedded SQLite memory provider, not a hosted service. Its
+Mann Memory is an embedded SQLite memory provider, not a hosted service. Its
 public Python identifier is `mann_memory`; Hermes discovers the provider through
 the plugin package and manifest.
 

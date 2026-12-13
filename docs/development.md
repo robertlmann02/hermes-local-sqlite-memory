@@ -22,6 +22,7 @@ python -m pip install -e .
 python -m pip install pytest
 PYTHONPATH=/path/to/hermes-agent python -m pytest tests -q
 python -m compileall -q mann_memory
+python scripts/check_docs.py
 ```
 
 Use a disposable HOME, HERMES_HOME, and temporary directory for tests. Never point

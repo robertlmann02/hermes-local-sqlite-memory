@@ -1,6 +1,6 @@
 # Intelligent memory capability audit
 
-Hermes Local Mann Memory is an independent Mann Industries memory provider. It is not affiliated with Honcho, Plastic Labs, or Nous Research. Functional comparison does not imply API compatibility or a shared implementation.
+Mann Memory is an independent MannIndustries memory provider. It is not affiliated with Honcho, Plastic Labs, or Nous Research. Functional comparison does not imply API compatibility or a shared implementation.
 
 ## Scope and reference versions
 
@@ -8,7 +8,7 @@ This is the original, preimplementation Milestone 1 matrix, audited on December 
 
 | Component | Pinned reference |
 |---|---|
-| Hermes Local Mann Memory baseline | `0ead8e9b0294b6b64b3b59b9c9617ab52355178e`, package 1.1.0 |
+| Mann Memory baseline | `0ead8e9b0294b6b64b3b59b9c9617ab52355178e`, package 1.1.0 |
 | Honcho source | `0be37c2f0b4c4b1b9ee331914259e1ef90ef11c4`, server 3.8.0 |
 | Honcho SDKs | Python and TypeScript 2.11.0, in that source snapshot |
 | Honcho CLI | 0.7.0, in that source snapshot |
@@ -26,9 +26,9 @@ Classification vocabulary:
 - Equivalent and verified: equivalent acceptance behavior executed on both pinned implementations.
 - Implemented differently: applicable purpose exists through a different mechanism, without asserting identical coverage.
 - Partially implemented: real implementation supplies a limited subset or has a demonstrated gap.
-- Missing: no applicable implementation found in Hermes Local Mann Memory.
+- Missing: no applicable implementation found in Mann Memory.
 - Requires optional dependencies: an implemented optional integration requires extra components; an imagined future dependency does not qualify.
-- Not applicable to Hermes Local Mann Memory: reference deployment/hosting details deliberately excluded from the local-first design.
+- Not applicable to Mann Memory: reference deployment/hosting details deliberately excluded from the local-first design.
 
 Source references below are relative to the Mann baseline unless prefixed `H:` for the pinned Honcho repository. Test references describe coverage; executed results are listed separately. Existing capability names do not establish intelligence equivalence.
 
@@ -101,8 +101,8 @@ Source references below are relative to the Mann baseline unless prefixed `H:` f
 | CLI administration | Partially implemented | CRUD/graph/review/guard/maintenance/backup/transfer/health; advanced identity/jobs/models absent | `cli.py`; packaging/CLI tests |
 | Observability | Partially implemented | Sanitized warnings/status/integrity and maintenance result; no model usage/job/resource ledger | `provider.py:122–156`; database tests |
 | SQLite concurrency/recovery | Implemented differently | WAL/FULL, bounded busy timeout, explicit transactions, process-safe maintenance lock | database/lifecycle/retention suites; workflow atomicity not established |
-| Hosted control plane/billing | Not applicable to Hermes Local Mann Memory | Not required for an independent local-first provider | not an objective or dependency |
-| Mandatory PostgreSQL/Redis/vector service | Not applicable to Hermes Local Mann Memory | SQLite remains required storage; optional intelligence must not replace it | local-first architecture constraint |
+| Hosted control plane/billing | Not applicable to Mann Memory | Not required for an independent local-first provider | not an objective or dependency |
+| Mandatory PostgreSQL/Redis/vector service | Not applicable to Mann Memory | SQLite remains required storage; optional intelligence must not replace it | local-first architecture constraint |
 
 None of the missing optional intelligence components is classified “Requires optional dependencies”: adding an extra package alone cannot supply an implementation that does not exist. Optional dependency/license/performance selection is a future milestone deliverable.
 

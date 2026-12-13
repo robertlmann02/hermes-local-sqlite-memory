@@ -1,4 +1,4 @@
-"""Hermes Local Mann Memory compatibility facade; all legacy helper imports remain available."""
+"""Mann Memory compatibility facade; all legacy helper imports remain available."""
 from . import _legacy
 from .permissions import AccessPolicy, AuthorizedStore, strict_namespace
 from .security import (memory_guard, trusted_runtime_author, runtime_author,

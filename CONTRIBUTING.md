@@ -1,9 +1,17 @@
 # Contributing
 
-Hermes Local Mann Memory is maintained by MannIndustries with credit to the Hermes
-Mann_Memory contributors. Contributions should preserve the public provider
+Mann Memory is developed and maintained by MannIndustries with credit to the
+Hermes Mann_Memory contributors, Hermes Agent and Nous Research, the Hermes
+community, and SQLite. It is an independent project, not an official Nous Research
+product. Contributions should preserve the public provider
 identifier `mann_memory`, the `hermes-mann-memory` distribution identity, existing
 attribution, and the MIT license unless an intentional change is agreed.
+
+Use the [brand guidelines](docs/BRAND_GUIDELINES.md) for current-facing product
+presentation and the [documentation style guide](docs/documentation-style-guide.md)
+for public prose and examples. Branding changes are presentation-only: do not
+rename compatibility identifiers or change runtime behavior, schema, settings,
+services, or existing profiles as part of a visual refresh.
 
 ## Before proposing a change
 
