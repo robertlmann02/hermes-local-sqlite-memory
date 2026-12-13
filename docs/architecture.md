@@ -1,8 +1,8 @@
 # Architecture
 
-Mann Memory is an embedded SQLite memory provider, not a hosted service. Its
-public Python identifier is `mann_memory`; Hermes discovers the provider through
-the plugin package and manifest.
+Mann Memory is an independent MannIndustries product implemented as an embedded
+SQLite memory provider, not a hosted service. Its public Python identifier is
+`mann_memory`; Hermes discovers the provider through the plugin package and manifest.
 
 ## Responsibilities
 
@@ -29,7 +29,9 @@ scoped by a policy fixed outside model arguments.
 Turn synchronization can persist excerpts and participant/session/message records.
 A direct write passes guard checks before it becomes active; proposals enter the
 review workflow. Retrieval combines eligible stored content with source evidence.
-Session-end consolidation produces derived records locally. Portability moves
+Retrieval is deterministic and lexical, using SQLite FTS5 rather than embeddings
+or a semantic/hybrid ranker. Session-end consolidation produces derived records
+locally through bounded rules, not model-based reasoning. Portability moves
 selected logical data or an explicitly authorized physical snapshot.
 
 ## Trust boundaries

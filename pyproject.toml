@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "hermes-mann-memory"
 version = "1.1.0"
-description = "Mann Memory: Intelligent local-first memory for Hermes Agent, featuring persistent knowledge, contextual retrieval, evidence-based reasoning, automated memory consolidation, and configurable memory protection."
+description = "Mann Memory: Intelligent local-first memory for Hermes Agent, featuring persistent knowledge, contextual retrieval, evidence-supported reasoning, automated memory consolidation, and configurable memory protection."
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"

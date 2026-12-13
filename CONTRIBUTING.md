@@ -1,9 +1,9 @@
 # Contributing
 
-Mann Memory is developed and maintained by MannIndustries with credit to the
+Mann Memory is an independent MannIndustries product, with credit to the
 Hermes Mann_Memory contributors, Hermes Agent and Nous Research, the Hermes
-community, and SQLite. It is an independent project, not an official Nous Research
-product. Contributions should preserve the public provider
+community, and SQLite. It is not an official Nous Research product. Contributions
+should preserve the public provider
 identifier `mann_memory`, the `hermes-mann-memory` distribution identity, existing
 attribution, and the MIT license unless an intentional change is agreed.
 
@@ -12,6 +12,13 @@ presentation and the [documentation style guide](docs/documentation-style-guide.
 for public prose and examples. Branding changes are presentation-only: do not
 rename compatibility identifiers or change runtime behavior, schema, settings,
 services, or existing profiles as part of a visual refresh.
+
+Describe capabilities according to the implementation: deterministic lexical
+retrieval, bounded rule-based extraction, and limited derived representations.
+Keep proposed semantic retrieval, model reasoning, directional observation, and
+recoverable jobs distinct from supported features. Preserve detailed comparisons
+and historical findings in the dedicated [capability audit](docs/intelligence-capability-audit.md)
+and [reference audit](docs/honcho-reference-audit.md).
 
 ## Before proposing a change
 

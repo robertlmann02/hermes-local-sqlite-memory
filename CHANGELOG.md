@@ -1,5 +1,18 @@
 # Changelog
 
+## Documentation update — 2026-12-13
+
+- Present Mann Memory as an independent MannIndustries product with a benefit-led
+  introduction, a clearer installation path, and distinct user-facing sections.
+- Clarify verified extraction, evidence context, limited deduction and induction,
+  peer representations, consolidation triggers, and platform integration boundaries.
+- Consolidate privacy disclosures while preserving detailed security controls,
+  historical capability findings, and pinned third-party comparative research.
+- Expand permanent editorial standards for feature verification, neutral examples,
+  release notes, contribution guidance, and preservation of approved branding.
+- Preserve visual assets, technical identifiers, package versions, and application
+  behavior. This documentation update does not publish a software release.
+
 ## 1.1.0
 
 ### Added

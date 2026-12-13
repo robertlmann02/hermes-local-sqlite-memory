@@ -9,7 +9,7 @@ details against a private deployment in a public issue. No security-reporting
 email or response-time commitment is published here.
 
 Provide the affected revision, a minimal synthetic reproducer, impact, required
-privileges, and any suggested mitigation through the agreed private channel.
+privileges, and any suggested mitigation through private vulnerability reporting.
 Security fixes target the maintained code; this document does not promise support
 for every historical release.
 
@@ -26,8 +26,8 @@ processes that can read the database are outside the ordinary application
 boundary. Namespace policy is not an operating-system sandbox or a complete
 multi-tenant isolation mechanism.
 
-Memory Guard is heuristic screening, not complete prompt-injection prevention,
-secret redaction, or a factual verifier. Retrieved content remains untrusted.
+Memory Guard is deterministic heuristic screening, not complete prompt-injection
+prevention, secret redaction, or a factual verifier. Retrieved content remains untrusted.
 Checksums detect artifact changes relative to a manifest; they do not authenticate
 an export's author. Mann Memory implements no encryption or guaranteed secure
 erasure.

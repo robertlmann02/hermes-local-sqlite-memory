@@ -17,10 +17,12 @@ Defaults are an interval of 86400 seconds and a recent-message limit of 48.
 These are a throttle and a processing bound, not a daily scheduling guarantee.
 No run occurs merely because wall-clock time passed; Hermes must invoke the
 session-end hook. A long-running or inactive session may not trigger it.
+The maintenance lock prevents overlapping namespace maintenance; it is not a
+persistent job queue with recoverable progress, retries, or completion receipts.
 
 ## Manual operation
 
-Existing commands retain their names:
+Run consolidation explicitly or preview maintenance decisions:
 
 ```bash
 hermes mann_memory dream --namespace default

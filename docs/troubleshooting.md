@@ -12,6 +12,17 @@ synthetic example. Do not use production content to debug a loader failure.
 - Native CLI extension discovery depends on Hermes version. Check
   `mann-memory --help` as the standalone operator entry point.
 
+## Error response compatibility
+
+When validating a Hermes runtime, check denied operations as well as successful
+ones. The provider's standalone fallback returns `success: false` with an `error`
+field. Some Hermes `tools.registry.tool_error` versions return an `error` field
+without `success`; callers that require that key can fail while handling an
+otherwise denied request. Compare the installed helper's response contract before
+interpreting a `KeyError: 'success'` as a permission bypass. Run standalone and
+native-runtime checks separately; a passing standalone suite is not full native
+compatibility. Do not weaken access controls to accommodate an error-format mismatch.
+
 ## No FTS5 module
 
 Run the in-memory [installation probe](installation.md#choose-the-runtime-and-target)

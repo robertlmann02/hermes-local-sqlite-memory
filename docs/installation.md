@@ -17,7 +17,14 @@ python -c 'import sqlite3; c = sqlite3.connect(":memory:"); c.execute("CREATE VI
 
 ## Python package
 
-Install from a reviewed local checkout into your chosen virtual environment:
+Install from a reviewed local checkout into your chosen owner-managed virtual
+environment. Do not inject a package into Hermes' selected PM-managed environment
+with pip. For those installations, use the directory-provider workflow below and
+the runtime's supported plugin admission/setup process. See the authoritative
+[Hermes provider installation guide](https://hermes-agent.nousresearch.com/docs/developer-guide/memory-provider-plugin#installation-layouts)
+for runtime-specific preparation and dependency admission.
+
+For a standalone, owner-managed environment:
 
 ```bash
 python -m pip install .
@@ -52,7 +59,9 @@ The target plugin directory is `<Hermes home>/plugins/mann_memory/`; it must con
 the complete Python package and `plugin.yaml`, not just two Python files. Named
 profiles use their own Hermes homes. Do not install into every profile by default.
 
-After installation, select the provider in that same home:
+After installation, select the same Hermes home/profile in your Hermes runtime
+before running configuration commands. The installer's `--home` option does not
+select the target for later `hermes` commands. With that target selected, run:
 
 ```bash
 hermes config set memory.provider mann_memory

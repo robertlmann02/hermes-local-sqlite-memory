@@ -4,7 +4,7 @@ Mann Memory is an independent MannIndustries memory provider. It is not affiliat
 
 ## Scope and reference versions
 
-This is the original, preimplementation Milestone 1 matrix, audited on December 12, 2026. It is also the updated matrix for this audit-only increment: no provider implementation, schema, runtime configuration, production database, or service was changed. Milestones 2–10 remain incomplete. This report does not advertise complete Honcho parity.
+This historical audit records the preimplementation Milestone 1 matrix assessed on December 12, 2026. The audit changed no provider implementation, schema, runtime configuration, production database, or service. Milestones 2–10 were incomplete at that baseline. The findings and results below describe the pinned revisions, not a continuously verified assessment of the current checkout. This report does not establish complete Honcho parity.
 
 | Component | Pinned reference |
 |---|---|
@@ -19,7 +19,7 @@ This is the original, preimplementation Milestone 1 matrix, audited on December 
 
 References are source snapshots, not a promise that a moving branch remains at those versions. The [reference audit](honcho-reference-audit.md) traces Honcho architecture, reasoning, SDK, API, CLI, deletion, and native provider behavior. The authoritative [Hermes provider guide](https://hermes-agent.nousresearch.com/docs/developer-guide/memory-provider-plugin) was also inspected.
 
-Method: source and test review, isolated execution of Mann's full published baseline suite, and new synthetic capability probes using the assembled public store/provider. Honcho service/model execution was not performed. No Honcho-generated answers were fabricated or substituted. Therefore no row is classified “Equivalent and verified”: that requires a two-engine behavioral comparison, not similar names or passing Mann tests alone.
+Method: source and test review, isolated execution of Mann Memory's full published baseline suite, and synthetic capability probes using the assembled public store/provider. Honcho service/model execution was not performed, and no Honcho-generated answers were fabricated or substituted. Therefore no row is classified “Equivalent and verified”: that requires a two-engine behavioral comparison, not similar names or passing Mann Memory tests alone.
 
 Classification vocabulary:
 
@@ -32,7 +32,7 @@ Classification vocabulary:
 
 Source references below are relative to the Mann baseline unless prefixed `H:` for the pinned Honcho repository. Test references describe coverage; executed results are listed separately. Existing capability names do not establish intelligence equivalence.
 
-## Original and updated capability matrix
+## Historical capability matrix
 
 | Capability | Classification | Mann implementation and limitation | Evidence / required verification |
 |---|---|---|---|
@@ -106,7 +106,7 @@ Source references below are relative to the Mann baseline unless prefixed `H:` f
 
 None of the missing optional intelligence components is classified “Requires optional dependencies”: adding an extra package alone cannot supply an implementation that does not exist. Optional dependency/license/performance selection is a future milestone deliverable.
 
-## Executed baseline and newly reproduced gaps
+## Historical baseline results and reproduced gaps
 
 Baseline regression suite: **187 passed**, Python 3.13.5, isolated HOME/HERMES_HOME/TMPDIR, no network/model calls in the probes. JUnit testcase count was reconciled programmatically: no skipped, failed, or errored cases. These tests validate existing contracts, not full intelligent-memory parity.
 
@@ -126,11 +126,11 @@ PYTHONPATH="$PWD" python benchmarks/intelligence_baseline.py
 PYTHONPATH="$PWD" python benchmarks/intelligence_baseline.py --check
 ```
 
-Both commands use fresh synthetic databases under TMPDIR; no production path/configuration is read. The first reports capability failures but exits successfully when the harness itself succeeds. `--check` exits nonzero for failed probes; exceptions are separately `error`, never an expected product failure. Unsupported functionality remains explicit. This is an offline Mann baseline, **not yet the requested complete two-engine comparison suite**. A pinned disposable Honcho service, authorized model, shared normalized fixtures, grounded-answer scoring and resource measurements remain required.
+Both commands use fresh synthetic databases under TMPDIR; no production path/configuration is read. The first reports capability failures but exits successfully when the harness itself succeeds. `--check` exits nonzero for failed probes; exceptions are separately `error`, never an expected product failure. Unsupported functionality remains explicit. This is an offline Mann Memory baseline, **not a complete two-engine comparison suite**. A pinned disposable Honcho service, authorized model, shared normalized fixtures, grounded-answer scoring and resource measurements remain required.
 
 Additional source-supported risks, not runtime-confirmed here: pre-limit windows may starve older/quiet peers; review-required metadata is lost in ordinary prefetch formatting; builtin replace/remove mirrors do not invalidate previous copies; lifecycle writes span transactions; retirement-window overflow fails closed; read paths acquire SQLite write-intent transactions. Manual proposal approval is exposed through a model-callable tool: a `manual_review` marker does not establish authenticated human/operator approval. Acceptance must test whether unverified tool-approved content reaches automatic prefetch and preserve its caveats or exclude it. Their exact impact needs targeted regressions before fixes. Private source audit notes retain deeper investigative detail; no confidential deployment data is included in this publication.
 
-## Actual performance observations
+## Historical performance observations
 
 Single synthetic 1,000-row run on a shared aarch64 host, Python 3.13.5 / SQLite 3.46.1; no model or external service. [Machine-readable receipt](../benchmarks/results/storage-baseline.json). The inner benchmark is reproducible with isolated HOME/HERMES_HOME/TMPDIR and `PYTHONPATH="$PWD" python benchmarks/synthetic_portability.py --rows 1000`. Wrapper CPU/RSS/wall fields below are retained historical observations from a `subprocess.run` wrapper using `perf_counter` and the before/after `resource.getrusage(RUSAGE_CHILDREN)` counters; that wrapper is not shipped, and the inner script does not reproduce those wrapper fields. Reproduction means rerunning the workload, not matching timings.
 
@@ -149,11 +149,11 @@ Exported/imported/scoped-backup counts were each 1,000; database integrity check
 
 These are actual single-run measurements, not estimates, speedup claims, CPU utilization percentages, or percentile estimates. The benchmark uses a reduced store composition and bulk SQL fixtures: it does not measure production provider ingestion, full guarded recall, context assembly, reasoning, dreaming, semantic search, database file size, model tokens, or privacy/accuracy outcomes. Those metrics remain unmeasured. An earlier instrumented attempt exited nonzero without retained stderr; independent reruns succeeded. Reliability under repeated contention has not been certified.
 
-## Preservation, security and publication boundaries
+## Historical verification and preservation scope
 
 Before edits, both discovered local repository checkouts were inspected for unpublished commits/tracked changes, and installed memory-provider source variants were inventoried and archived privately. The default modular plugin matched public main byte-for-byte; additional variants were preserved, not overwritten. This is local source-preservation coverage, **not** a fleet-wide inventory or proof that unreachable machines have no unpublished changes. No production database was opened or initialized for the audit; therefore no database backup or production schema migration was performed or claimed.
 
-This increment changes audit documentation and offline evaluation artifacts only. Existing SQLite/FTS5 storage, Memory Guard, namespace policy, review/quarantine, evidence checks, tools, native provider entry point, maintenance and portability code remain unchanged. No release, deployment, core-Hermes modification, production restart or destructive cleanup is authorized by this audit publication.
+The audit publication changed documentation and offline evaluation artifacts only. SQLite/FTS5 storage, Memory Guard, namespace policy, review/quarantine, evidence checks, tools, the native provider entry point, maintenance, and portability code were unchanged. It included no release, deployment, core-Hermes modification, production restart, or destructive cleanup.
 
 Final-increment verification: **191 tests passed** in a frozen source snapshot under isolated homes, including four harness-correctness cases; the actual capability probes separately returned **5 passed, 4 failed, 14 source-audit unsupported, 0 errors**, Honcho untested. Documentation checks, fatal-error Ruff, sdist/wheel builds, archive artifact checks, and isolated installed-wheel imports/plugin installation passed. Complete public-manifest secret scanning included tests: five candidates were inspected and classified as unchanged synthetic credential fixtures; no new-file secret candidates or private-infrastructure pattern matches were found. These heuristic checks are not comprehensive DLP. The installed-wheel environment's packaging tool was updated after its initial dependency scan found advisories; a repeat scan reported none for audit-eligible packages. The local Mann distribution was not listed on PyPI and was skipped by that advisory service; it declares no mandatory third-party runtime dependencies. No verified-secret Git history scan or live transport acceptance was performed. Detailed investigative and scanner receipts remain private.
 
@@ -178,8 +178,8 @@ The source audit identified reference documentation/implementation differences: 
 
 ## Migration and rollback
 
-This audit increment has no data migration. Existing databases, configuration and schema versions remain valid and untouched. To roll back these audit artifacts, revert the audit commit on main through ordinary forward history, retaining the reports privately if useful; do not reset shared history or force-push. No service restart is needed for documentation/benchmark rollback. Future database changes require a consistent authorized backup, additive migration test, cross-namespace preservation checks and an exercised restore in a disposable target before production approval.
+The audit publication required no data migration and left databases, configuration, and schema versions untouched. Reverting its documentation and benchmark artifacts requires no service restart or database restore. Future database changes require a consistent authorized backup, additive migration test, cross-namespace preservation checks, and an exercised restore in a disposable target before production approval.
 
 Physical erasure, copies in old backups/exports, provider retention and private transcript copies are separate retention obligations; no automatic cleanup is performed here. Restore can also downgrade imported provenance and reintroduce pre-correction state unless durable tombstone reconciliation is designed and tested.
 
-Recommended next milestone: Milestone 2, beginning with executable isolation/identity/scope and retirement acceptance tests. Do not add model reasoning on top of ambiguous ownership or incomplete forgetting.
+The audit recommended Milestone 2 next, beginning with executable isolation, identity, scope, and retirement acceptance tests. Model reasoning should not be added on top of ambiguous ownership or incomplete forgetting.

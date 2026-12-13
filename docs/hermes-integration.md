@@ -25,8 +25,9 @@ Native plugin discovery must support `register(ctx)` and
 `ctx.register_memory_provider`. The provider exposes tool schemas before
 initialization, then participates in `MemoryManager` initialization, dispatch,
 prefetch, background turn synchronization, memory-write events, and session-end
-hooks. Integration checks exercise these paths with a real installed manager,
-not a model call or a running chat service.
+hooks. The repository's provider tests exercise local contracts. Validate the
+installed manager separately; these tests do not establish a live model call or
+acceptance by a running chat service.
 
 Trusted user attribution requires the author-aware `sync_turn` interface shown
 above. Without authenticated `turn_author` metadata, synchronized content remains

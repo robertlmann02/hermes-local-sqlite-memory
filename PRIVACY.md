@@ -4,6 +4,10 @@ Mann Memory stores data locally in SQLite. It does not require a hosted memory
 service, vector database, embedding provider, or cloud account. Local storage is
 not a promise that all assistant processing stays on the device.
 
+The provider's retrieval and consolidation are deterministic local operations;
+they do not invoke a model or embedding service. This does not restrict what an
+integrating application does with retrieved content.
+
 ## Information stored
 
 Explicit tools and enabled Hermes hooks can retain memories, conversation

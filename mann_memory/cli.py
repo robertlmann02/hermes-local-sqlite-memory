@@ -262,7 +262,7 @@ def register_cli(subparser) -> None:
     cleanup.add_argument("--apply", dest="dry_run", action="store_false", help="Reject duplicate or irrelevant proposals and archive duplicate active memories")
     cleanup.set_defaults(func=mann_memory_command)
 
-    conclusion = subs.add_parser("conclusion", help="Add an evidence-backed graph conclusion")
+    conclusion = subs.add_parser("conclusion", help="Add a connected-knowledge conclusion with evidence metadata")
     conclusion.add_argument("content")
     conclusion.add_argument("--namespace", default=None)
     conclusion.add_argument("--session-id", default="")
@@ -286,7 +286,7 @@ def register_cli(subparser) -> None:
     extract.add_argument("--dry-run", action="store_true", default=False, help="Preview proposed conclusions without storing")
     extract.set_defaults(func=mann_memory_command)
 
-    reason = subs.add_parser("reason", help="Return read-only evidence-backed reason context for a task/query")
+    reason = subs.add_parser("reason", help="Inspect read-only evidence-linked context for a task/query")
     reason.add_argument("query")
     reason.add_argument("--namespace", default=None)
     reason.add_argument("--limit", type=int, default=8)
@@ -296,7 +296,7 @@ def register_cli(subparser) -> None:
     triage.add_argument("--namespace", default=None)
     triage.add_argument("--limit", type=int, default=50)
     triage.add_argument("--dry-run", dest="dry_run", action="store_true", default=True, help="Preview without writing (default)")
-    triage.add_argument("--apply", dest="dry_run", action="store_false", help="Reject duplicates/noise and promote safe explicit/deductive proposals")
+    triage.add_argument("--apply", dest="dry_run", action="store_false", help="Reject duplicates/noise and promote eligible explicit proposals with verified matching evidence")
     triage.set_defaults(func=mann_memory_command)
 
     portability = subs.add_parser("portability", help="Export, back up, restore, import, and inspect migrations")
