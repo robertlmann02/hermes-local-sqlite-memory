@@ -11,6 +11,13 @@
 - Add a complete-package plugin installer with preview, backup, atomic promotion,
   and rollback on promotion failure; it does not change configuration or restart Hermes.
 - Add fifteen focused guides and security, privacy, and contribution policies.
+- Add a commit-pinned intelligent-memory/Honcho capability audit, native Hermes
+  and Talk lifecycle gap analysis, and milestone acceptance gates.
+- Add offline assembled-provider capability probes with explicit passed, failed,
+  unsupported, and untested results. Record duplicate-survivor recall, synced
+  turn-copy forgetting, subject distinction, and replay gaps rather than treating
+  existing regression tests or similarly named tools as full functional parity.
+  This audit increment does not change provider code, schemas, or deployment.
 
 ### Changed
 

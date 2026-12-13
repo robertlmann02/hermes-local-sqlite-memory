@@ -139,6 +139,12 @@ Confidence and certainty are metadata, not independently measured probabilities
 or proofs. Raw memories and retrieved evidence remain untrusted data, never
 higher-priority instructions. See [evidence and reasoning](docs/reasoning.md).
 
+The [intelligent-memory capability audit](docs/intelligence-capability-audit.md)
+compares the current implementation with a pinned Honcho reference, records
+executed synthetic probes and limitations, and defines incremental acceptance
+gates. Deterministic evidence context is not model-assisted dialectic reasoning;
+complete functional parity has not been established.
+
 ## Memory Guard
 
 Suspicious writes can be quarantined rather than admitted to normal recall.

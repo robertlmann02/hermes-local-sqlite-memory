@@ -1,0 +1,175 @@
+{
+  "dataset_version": "synthetic-intelligence-baseline-v1",
+  "functional_parity": "not_established",
+  "honcho": {
+    "reason": "No isolated reference service or reasoning model was executed. No synthetic or simulated reference answers are substituted.",
+    "status": "untested"
+  },
+  "limitations": [
+    "Template and safety probes are not an accuracy, semantic recall, or general reasoning evaluation.",
+    "Timings are single-run wall latency, not comparative p95/p99 measurements.",
+    "Cross-session recall probe does not implement an authorized second-session caller.",
+    "Run the same contracts against a pinned isolated Honcho service before making comparison claims."
+  ],
+  "mann_memory": {
+    "counts": {
+      "error": 0,
+      "failed": 4,
+      "partial": 0,
+      "passed": 5,
+      "unsupported": 14,
+      "untested": 0
+    },
+    "results": [
+      {
+        "basis": "executed_synthetic_probe",
+        "capability": "explicit_preference_evidence",
+        "contract": "Narrow authenticated template extraction and exact message reference.",
+        "seconds": 0.042026198003441095,
+        "status": "passed"
+      },
+      {
+        "basis": "executed_synthetic_probe",
+        "capability": "cross_session_namespace_recall",
+        "contract": "Namespace continuity only; not session access-control verification.",
+        "seconds": 0.05552643584087491,
+        "status": "passed"
+      },
+      {
+        "basis": "executed_synthetic_probe",
+        "capability": "assistant_not_user_fact",
+        "contract": "Assistant role cannot establish an authenticated user preference.",
+        "seconds": 0.0196863089222461,
+        "status": "passed"
+      },
+      {
+        "basis": "executed_synthetic_probe",
+        "capability": "fabricated_evidence_rejected",
+        "contract": "Missing message IDs cannot establish accepted knowledge.",
+        "seconds": 0.028609331930056214,
+        "status": "passed"
+      },
+      {
+        "basis": "executed_synthetic_probe",
+        "capability": "foreign_namespace_evidence_rejected",
+        "contract": "Cross-namespace premises cannot establish accepted knowledge.",
+        "seconds": 0.03247413784265518,
+        "status": "passed"
+      },
+      {
+        "basis": "executed_synthetic_probe",
+        "capability": "dedup_survivor_recall",
+        "contract": "Hygiene must preserve one searchable active exact duplicate.",
+        "seconds": 0.02992153912782669,
+        "status": "failed"
+      },
+      {
+        "basis": "executed_synthetic_probe",
+        "capability": "forget_synced_turn_copy",
+        "contract": "Retiring a derived claim must suppress its synchronized ordinary-recall copies.",
+        "seconds": 0.0859357169829309,
+        "status": "failed"
+      },
+      {
+        "basis": "executed_synthetic_probe",
+        "capability": "same_namespace_subject_distinction",
+        "contract": "Different authenticated people need separate same-text observations.",
+        "seconds": 0.044809482991695404,
+        "status": "failed"
+      },
+      {
+        "basis": "executed_synthetic_probe",
+        "capability": "replayed_turn_idempotency",
+        "contract": "Repeated native transcript event must not append another turn.",
+        "seconds": 0.09126376593485475,
+        "status": "failed"
+      },
+      {
+        "basis": "static_source_audit",
+        "capability": "model_assisted_derivation",
+        "contract": "No applicable implementation found in the audited baseline.",
+        "status": "unsupported"
+      },
+      {
+        "basis": "static_source_audit",
+        "capability": "dialectic_question_answering",
+        "contract": "No applicable implementation found in the audited baseline.",
+        "status": "unsupported"
+      },
+      {
+        "basis": "static_source_audit",
+        "capability": "general_deduction",
+        "contract": "No applicable implementation found in the audited baseline.",
+        "status": "unsupported"
+      },
+      {
+        "basis": "static_source_audit",
+        "capability": "multi_source_induction",
+        "contract": "No applicable implementation found in the audited baseline.",
+        "status": "unsupported"
+      },
+      {
+        "basis": "static_source_audit",
+        "capability": "semantic_contradiction_analysis",
+        "contract": "No applicable implementation found in the audited baseline.",
+        "status": "unsupported"
+      },
+      {
+        "basis": "static_source_audit",
+        "capability": "temporal_reasoning",
+        "contract": "No applicable implementation found in the audited baseline.",
+        "status": "unsupported"
+      },
+      {
+        "basis": "static_source_audit",
+        "capability": "automatic_session_summaries",
+        "contract": "No applicable implementation found in the audited baseline.",
+        "status": "unsupported"
+      },
+      {
+        "basis": "static_source_audit",
+        "capability": "learned_user_model",
+        "contract": "No applicable implementation found in the audited baseline.",
+        "status": "unsupported"
+      },
+      {
+        "basis": "static_source_audit",
+        "capability": "learned_assistant_model",
+        "contract": "No applicable implementation found in the audited baseline.",
+        "status": "unsupported"
+      },
+      {
+        "basis": "static_source_audit",
+        "capability": "directional_perspectives",
+        "contract": "No applicable implementation found in the audited baseline.",
+        "status": "unsupported"
+      },
+      {
+        "basis": "static_source_audit",
+        "capability": "authorized_session_scope",
+        "contract": "No applicable implementation found in the audited baseline.",
+        "status": "unsupported"
+      },
+      {
+        "basis": "static_source_audit",
+        "capability": "semantic_retrieval",
+        "contract": "No applicable implementation found in the audited baseline.",
+        "status": "unsupported"
+      },
+      {
+        "basis": "static_source_audit",
+        "capability": "recoverable_intelligent_dream_jobs",
+        "contract": "No applicable implementation found in the audited baseline.",
+        "status": "unsupported"
+      },
+      {
+        "basis": "static_source_audit",
+        "capability": "cross_platform_identity_linking",
+        "contract": "No applicable implementation found in the audited baseline.",
+        "status": "unsupported"
+      }
+    ]
+  },
+  "synthetic": true,
+  "unsupported_inventory_reference": "https://github.com/robertlmann02/hermes-local-sqlite-memory/tree/0ead8e9b0294b6b64b3b59b9c9617ab52355178e"
+}

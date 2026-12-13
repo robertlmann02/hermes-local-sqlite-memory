@@ -1,0 +1,41 @@
+{
+  "architecture": "aarch64",
+  "benchmark": {
+    "export_bytes": 383168,
+    "export_records": 1000,
+    "imported_records": 1000,
+    "integrity_ok": true,
+    "maintenance_worker_seconds": [
+      0.040177932009100914,
+      0.11067307903431356,
+      0.07271597813814878
+    ],
+    "preview_records": 1000,
+    "python": "3.13.5",
+    "rows": 1000,
+    "scoped_backup_rows": 1000,
+    "seconds": {
+      "concurrent_3_process_9_rebuilds_wall": 0.3686274220235646,
+      "export_jsonl": 0.08660742919892073,
+      "fixture_insert_and_fts": 0.01678363815881312,
+      "fts_100_queries": 0.4215867470484227,
+      "import_apply": 0.44110206491313875,
+      "import_dry_run": 0.2370935850776732,
+      "lookup_100_queries": 0.07747127092443407,
+      "scoped_sqlite_backup": 0.14453844795934856
+    },
+    "sqlite": "3.46.1",
+    "synthetic": true,
+    "transfer_mode": "ordinary_namespace_policy"
+  },
+  "limitations": [
+    "Single run on shared host",
+    "RSS is max child high-water, not aggregate",
+    "Not ingestion, semantic, model, context, reasoning, or dreaming benchmarks"
+  ],
+  "max_child_rss_kib": 27632,
+  "returncode": 0,
+  "system_cpu_seconds": 0.154851,
+  "user_cpu_seconds": 2.121689,
+  "wall_seconds": 1.971262674080208
+}
