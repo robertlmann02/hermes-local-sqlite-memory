@@ -28,6 +28,24 @@ origin. Review authenticity and relevance before relying on imported conclusions
 
 ## Extraction and context
 
+Retrieval currently uses SQLite FTS5 lexical search with BM25 ranking and prefix
+matching. Automatic prefetch retrieves eligible durable memories; on-demand context
+can also include synchronized turns, messages, and evidence-linked conclusions.
+
+| Implemented capability | Current scope |
+| --- | --- |
+| Evidence-supported knowledge extraction | Conservative templates recognize selected explicit statements from authenticated user messages; session-end review proposals are a separate heuristic workflow. |
+| Deductive reasoning | A narrow, single-message `If A, then B. A.` form produces a review-required conclusion. |
+| Inductive suggestions | Dreaming can suggest recurring keyword patterns for review; repetition is not independent corroboration. |
+| Contradiction handling | Explicit conflict and supersession links plus narrow identity-slot comparisons help identify some inconsistent claims. |
+| Evidence-linked conclusions | Source eligibility, namespace, quotes, dependencies, and retirement are checked when validating evidence. |
+| Temporal organization | Timestamps and recency ordering organize records; general temporal reasoning is not implemented. |
+
+Semantic embeddings, hybrid lexical/vector retrieval, configurable model reasoning
+depth, and general-purpose model-assisted inference are not implemented. The
+[capability audit](intelligence-capability-audit.md) retains negative test results
+and proposed engineering acceptance criteria; they are not passing capabilities.
+
 ```bash
 hermes mann_memory extract --namespace default --dry-run
 hermes mann_memory reason "documentation requirements" --namespace default
@@ -43,8 +61,9 @@ authoritative answer. Inductive patterns require review; repeated text is not
 independent corroboration.
 
 Peer representations are filtered bullet lists of accepted conclusions, not
-learned user models or observer-specific perspectives. The current provider has
-no directional observer/observed memory model. See the
+learned user models, detailed assistant capability models, or observer-specific
+perspectives. The current provider has no directional observer/observed memory
+model. See the
 [capability audit](intelligence-capability-audit.md) for detailed comparisons and gaps.
 
 When correcting or retiring a claim, inspect its supporting and derived records.

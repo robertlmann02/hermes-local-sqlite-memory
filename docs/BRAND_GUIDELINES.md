@@ -38,7 +38,7 @@ Secondary slogan: **Remember. Understand. Evolve.**
 
 Approved About description:
 
-> Intelligent local-first memory for Hermes Agent, featuring persistent knowledge, contextual retrieval, evidence-supported reasoning, automated memory consolidation, and configurable memory protection.
+> Mann Memory: Intelligent local-first memory for Hermes Agent, featuring persistent knowledge, contextual retrieval, evidence-supported reasoning, automated memory consolidation, and configurable memory protection.
 
 Use the slogans as positioning, not as a promise of general intelligence,
 self-training, perfect recall, or guaranteed factual accuracy. The About description

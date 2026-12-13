@@ -89,79 +89,73 @@ inspectable, not automatically factual.
 
 ## Contextual Retrieval and Reasoning
 
-Contextual knowledge retrieval currently uses SQLite FTS5 lexical search,
-including BM25 ranking and prefix matching. Automatic prefetch retrieves eligible
-durable memories. On-demand tools can assemble additional memories, synchronized
-turn excerpts, messages, and evidence-linked conclusions for the assistant.
+Bring relevant knowledge into the conversation and connect observations with
+supporting evidence. Mann Memory automatically retrieves eligible durable memories;
+on-demand tools can add related messages, conversation excerpts, and conclusions
+so your assistant can work with the context behind a claim.
 
-The reasoning layer provides deterministic, bounded capabilities:
+Current retrieval uses local full-text search with SQLite FTS5. The reasoning tools
+support conservative extraction of explicit statements, narrow rule-based deduction,
+pattern suggestions for review, and checks on evidence and selected conflicting
+claims. Source references and caveats help you inspect how a conclusion was reached;
+they do not turn an inference into an established fact.
 
-| Implemented capability | Current scope |
-| --- | --- |
-| Evidence-supported knowledge extraction | Conservative templates recognize selected explicit statements from authenticated user messages; session-end review proposals are a separate heuristic workflow. |
-| Deductive reasoning | A narrow, single-message `If A, then B. A.` form produces a review-required conclusion. |
-| Inductive suggestions | Dreaming can suggest recurring keyword patterns for review; repetition is not independent corroboration. |
-| Contradiction handling | Explicit conflict and supersession links plus narrow identity-slot comparisons help identify some inconsistent claims. |
-| Evidence-linked conclusions | Source eligibility, namespace, quotes, dependencies, and retirement are checked when validating evidence. |
-| Temporal organization | Timestamps and recency ordering organize records; general temporal reasoning is not implemented. |
-
-Reasoning context is an evidence collection for the assistant, not a separate
-model-generated answer. Semantic embeddings, hybrid lexical/vector retrieval,
-configurable model reasoning depth, and general-purpose model-assisted inference
-are not implemented. The [reasoning guide](docs/reasoning.md) explains current
-behavior; the [advanced intelligence capability comparison](docs/intelligence-capability-audit.md)
-preserves detailed research, negative probes, and proposed acceptance criteria.
+These tools assemble evidence for your assistant rather than generate a separate
+model-reasoned answer. Semantic retrieval and broader model-assisted inference are
+future priorities, not current capabilities. The [reasoning guide](docs/reasoning.md)
+explains implemented patterns and limits; the
+[capability audit](docs/intelligence-capability-audit.md) records negative probes
+and acceptance criteria for advanced intelligence.
 
 ## Memory Consolidation and Dreaming
 
-Dreaming is Mann Memory's intelligent memory consolidation capability. It runs
-local deterministic passes to extract supported explicit knowledge, suggest
-patterns for review, and rebuild evidence-filtered representations. It organizes
-stored context; it does not train or modify the underlying AI model.
+Dreaming is a configurable process that organizes accumulated knowledge and keeps
+useful context available for later conversations. It gathers supported explicit
+knowledge, suggests recurring patterns for review, and refreshes compact knowledge
+summaries with eligible supporting evidence.
 
-With provider defaults, consolidation runs opportunistically at session end when
-the configured interval allows it. Memory administration commands also support
-manual execution. An external scheduler can invoke maintenance, but Mann Memory
-does not include a persistent background intelligence worker or recoverable job
-queue. Turn synchronization uses Hermes lifecycle hooks; it is separate from
-scheduled dreaming. See [maintenance](docs/maintenance.md) for triggers, controls,
-preview behavior, and execution details.
+Processing is local and deterministic: dreaming organizes memory without training
+or modifying the underlying AI model. With provider defaults, it runs
+opportunistically at session end when the configured interval allows it, not on
+a guaranteed daily schedule. You can also run it manually or invoke maintenance
+through an external scheduler. See [maintenance](docs/maintenance.md) for controls,
+execution triggers, and background-processing limits.
 
 ## User and Assistant Representations
 
-Participant records connect users, assistants, sessions, and messages. Mann Memory
-can build compact peer or workspace representations from eligible accepted
-conclusions, retaining source references and filtering invalidated evidence.
-These representations help organize explicit knowledge associated with a
-participant or workspace.
+Organized participant knowledge helps your assistant maintain continuity and find
+information relevant to a person or project. Mann Memory connects participant
+records with sessions and messages, then builds compact knowledge summaries from
+eligible accepted conclusions. Supporting references remain available, and
+invalidated evidence is filtered out.
 
-User and assistant messages remain distinct: an assistant's assertion does not
-establish a fact about a user. Current representations are filtered knowledge
-cards, not learned personality models or detailed assistant capability models.
-Directional observer-to-subject modeling is not implemented. See
-[reasoning and representations](docs/reasoning.md) for eligibility rules.
+Explicit knowledge and inferred conclusions remain distinguishable. User and
+assistant messages also retain separate attribution: an assistant's assertion does
+not establish a fact about a user. These summaries organize recorded knowledge;
+they are not learned personality models. See
+[reasoning and representations](docs/reasoning.md) for source eligibility and
+current modeling boundaries.
 
 ## Hermes and Platform Integration
 
-Mann Memory extends Hermes Agent through its native memory provider architecture:
-context prefetch, turn synchronization, supported memory-write events, session-end
-maintenance, and memory tool dispatch. The standalone CLI complements native
-`hermes mann_memory` commands where that extension is available.
+Native Hermes integration brings persistent memory into your existing assistant
+workflow. Relevant knowledge can be recalled before a response, supported
+conversation content synchronized, and memory maintained at session end. Memory
+tools and administration commands let you inspect and manage that context.
 
-Hermes CLI and Gateway interfaces, including Telegram, can use these provider
-hooks when supported by the installed runtime. Named profiles retain their own
-Hermes homes and configurations. The
+Hermes CLI and Gateway interfaces, including Telegram, can use this integration
+when supported by the installed runtime. The
 [Nextcloud Talk Hermes Bridge](https://github.com/robertlmann02/nextcloud-talk-hermes-bridge)
-provides a separate integration path; other Hermes interfaces must preserve the
-same authenticated caller and lifecycle boundaries.
+offers a separate integration path. Named profiles retain their own Hermes homes
+and configurations; the standalone CLI supports administration where native
+`hermes mann_memory` commands are unavailable.
 
-Cross-platform continuity depends on intentionally configured access to the same
-authorized memory. It does not automatically link accounts or merge unrelated
-people, profiles, or conversations. Namespace continuity is implemented; canonical
-cross-platform identity linking and membership-enforced conversation scopes are
-not. Provider tests establish local contracts, not live acceptance on every
-transport. See [Hermes integration](docs/hermes-integration.md) for compatibility
-and bridge requirements.
+Continuity across interfaces requires intentionally configured, authorized access
+to the same memory. Mann Memory does not automatically link accounts or merge
+unrelated people, profiles, or conversations. Support must be validated for each
+runtime and interface; provider tests alone do not establish live platform
+acceptance. See [Hermes integration](docs/hermes-integration.md) for compatibility,
+authentication requirements, and current identity and conversation-scope limits.
 
 ## System Requirements
 
@@ -343,16 +337,26 @@ and trust boundaries without requiring a separate graph database.
 
 ## Roadmap
 
-Future development priorities include stronger identity and conversation-scope
-contracts, reliable ingestion and correction propagation, and broader intelligence
-with explicit resource and privacy controls. Semantic retrieval, configurable
-reasoning depth, directional modeling, and recoverable consolidation jobs remain
-proposed work, not available features.
+Help shape the next chapter of Mann Memory: more useful context, clearer connections,
+and dependable continuity with privacy and control at the center. Future development
+priorities build on today's capabilities:
 
-The [advanced intelligence capability comparison](docs/intelligence-capability-audit.md)
-and [pinned reference research](docs/honcho-reference-audit.md) preserve detailed
-Honcho comparisons and testable milestones. They guide evaluation without defining
-Mann Memory's identity or claiming full functional parity.
+- **Advanced contextual intelligence.** Broader evidence-supported inference and
+  configurable reasoning depth.
+- **Enhanced semantic retrieval.** Meaning-based search alongside lexical retrieval.
+- **Richer user and assistant representations.** More expressive participant knowledge
+  and directional perspectives with traceable evidence.
+- **Connected knowledge across authorized platforms.** Stronger identity linking,
+  conversation-scope authorization, and reliable ingestion and correction propagation.
+- **Intelligent background memory processing.** Recoverable consolidation jobs with
+  explicit resource controls and observable progress.
+- **Continued improvements to performance, privacy, and memory management.** More
+  efficient retrieval, clearer controls, and dependable administration and portability.
+
+These are future priorities, not a list of available features or promised delivery
+dates. The [capability audit](docs/intelligence-capability-audit.md) and
+[pinned reference research](docs/honcho-reference-audit.md) retain detailed Honcho
+comparisons, current gaps, and engineering acceptance criteria.
 
 ## Community and Contributions
 
@@ -378,11 +382,17 @@ options are [GitHub Sponsors](https://github.com/sponsors/robertlmann02),
 
 ## Licensing and Acknowledgments
 
-Mann Memory is available under the [MIT license](LICENSE). Existing copyright and
-contributor attribution remain intact. Thanks to the Hermes Mann_Memory
-contributors, Nous Research and the Hermes Agent community, and the SQLite project.
-Mann Memory is an independent MannIndustries product, not affiliated with or
-endorsed by Nous Research, Honcho, or Plastic Labs. Approved artwork and font
-notices are documented in the [branding asset gallery](branding/README.md).
+Mann Memory is open-source software developed and maintained by MannIndustries
+and distributed under the [MIT License](LICENSE).
+
+We appreciate the contributions of the open-source community, Nous Research and
+the Hermes Agent community, and the SQLite project. Existing copyright and
+contributor notices, including historical Hermes Mann_Memory attribution, remain
+intact. Artwork provenance and font notices are documented in the
+[branding asset gallery](branding/README.md).
+
+Mann Memory is an independent MannIndustries product designed for integration
+with Hermes Agent. It is not affiliated with or endorsed by Nous Research,
+Honcho, or Plastic Labs.
 
 **Remember. Understand. Evolve.**

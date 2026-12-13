@@ -22,6 +22,11 @@ persistent job queue with recoverable progress, retries, or completion receipts.
 
 ## Manual operation
 
+An external scheduler can invoke maintenance, but Mann Memory includes no persistent
+background intelligence worker or recoverable job queue. Turn synchronization uses
+Hermes lifecycle hooks and is separate from scheduled dreaming; capturing a turn
+does not itself establish that consolidation ran.
+
 Run consolidation explicitly or preview maintenance decisions:
 
 ```bash

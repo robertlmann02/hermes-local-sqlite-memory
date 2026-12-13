@@ -47,6 +47,12 @@ Named profiles must use their intended home, plugin, configuration, and database
 
 ## Chat bridges
 
+Namespace continuity is implemented when interfaces are deliberately configured for
+the same authorized memory. Canonical cross-platform identity linking and
+membership-enforced conversation scopes are not implemented. In particular,
+same-namespace records do not acquire per-conversation membership enforcement merely
+because they came from different transports.
+
 Authenticate the caller outside the model, then construct a provider with that
 caller's operator-approved namespace grants. Do not trust a display name,
 conversation-supplied role, or requested namespace as authentication. Supply
