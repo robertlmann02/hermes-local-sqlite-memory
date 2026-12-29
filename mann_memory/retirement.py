@@ -128,6 +128,27 @@ class Retirement:
     def __contains__(self, key):
         return self._matches([key if isinstance(key, tuple) else ('text', _digest(key))])
 
+    def memory_blocked(self, row):
+        """An edit can invalidate proof without forgetting its source record."""
+        from .reasoning import _key, _meta
+        meta = _meta(row)
+        text = _key(row['content'])
+        if not (meta.get('pending_review') and meta.get('review_required')
+                and meta.get('confirmation_status') == 'unverified' and not meta.get('premises')):
+            return text in self
+        if self.incomplete:
+            return True
+        with self.store._lock, self.store._connect() as conn:
+            _refresh(conn)
+            for owner in conn.execute('''SELECT c.status, c.metadata FROM retirement_keys k
+                    LEFT JOIN conclusions c ON k.owner='conclusions' AND c.id=k.rid AND c.namespace=k.namespace
+                    WHERE k.namespace=? AND k.kind='text' AND k.value=?''', (self.namespace, _digest(text))):
+                data = _meta(dict(owner))
+                if (owner['status'] != 'archived' or not data.get('recall_blocked')
+                        or data.get('invalidated_by_edit') != row['id']):
+                    return True
+        return False
+
     def blocked(self, kind, row):
         from .reasoning import _meta, _key
         keys = [(kind, row['id'])]

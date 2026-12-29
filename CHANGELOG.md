@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.1.2
+
+- Refuse scoped restores that would detach protected evidence. Rehearse the
+  rollback snapshot during preview and publish completed bundles together.
+- Filter retired conversation copies from active-only transfers. Older filtered
+  archives containing conversations or summaries require a fresh export.
+- Detach stale citations on edits, including historical claims and proposals.
+  Keep pending corrections searchable without reinstating an obsolete proof.
+- Commit proposal approval, derived records and search updates together.
+- Recognize Hermes platform and transcript identifiers on retries. Match native
+  entries after trimming their edges and omit restored mirrors from prefetch.
+- Attribute shared summaries to authenticated speakers, select peers before
+  limiting results and check indexed property conflicts beyond recent records.
+  Preserve dotted versions, decimal values and domains in explicit statements.
+
 ## 1.1.1
 
 - Match SQLite recovery to the archive scope. Preview affected workspaces and

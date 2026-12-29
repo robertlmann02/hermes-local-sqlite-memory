@@ -46,6 +46,12 @@ def _bound(limit, default=24):
     return max(1, min(int(limit or default), _MAX))
 
 
+def _attributed(content, authors):
+    if not authors:
+        return content
+    return f"[Speaker: {', '.join(json.dumps(a) for a in authors)}] {content}"
+
+
 def _verified(row):
     p = _meta(row).get("provenance", {})
     return (isinstance(p, dict) and p.get("origin") == "runtime_sync"
@@ -71,13 +77,25 @@ def _extract(row):
     legacy = _legacy()
     # Full-message anchoring prevents a matching first-person substring from
     # turning another person's statement into the runtime user's preference.
-    direct = re.fullmatch(r'(?:I (?:prefer|use) .{8,220}|My [A-Za-z][A-Za-z0-9_ -]{2,60} is .{3,180}|(?:Please remember|Remember this)[:\s]+.{8,240})[.!]?', text, re.I)
+    direct = re.fullmatch(r'(?:I (prefer|use) (.{8,220}?)|My ([A-Za-z][A-Za-z0-9_ -]{2,60}?) is (.{3,180}?)|(?:Please remember|Remember this)[:\s]+(.{8,240}?))[.!]?', text, re.I)
     deduction = re.fullmatch(r'If (.{3,160}?), then (.{3,180}?)\.\s*\1\.', text, re.I)
     if not direct and not deduction:
         return []
-    # The legacy matcher provides the compatible third-person wording.
+    # Keep the legacy eligibility checks and evidence shape, but never use
+    # a substring match as the value or as a second independent statement.
     proposals = [p for p in legacy._extract_reasoned_conclusions_from_message(row)
-                 if p.get("certainty") == ("deductive" if deduction else "explicit")][:5]
+                 if p.get("certainty") == ("deductive" if deduction else "explicit")][:1]
+    if direct and proposals:
+        verb, body, slot, value, reminder = direct.groups()
+        if re.search(r'!|\.(?=\s|$)', body or value or reminder):
+            return []
+        if slot:
+            statement = legacy._ensure_sentence(f"The user's {slot.strip()} is {value.strip()}")
+        elif verb:
+            statement = legacy._user_statement_to_third_person(verb.lower() + 's', body)
+        else:
+            statement = legacy._ensure_sentence(reminder)
+        proposals[0]['content'] = statement
     for proposal in proposals:
         proposal["premises"][0]["quote"] = text[:240]
     return proposals
@@ -163,17 +181,26 @@ class ReasoningMixin:
     def _disputed_sources(self, namespace):
         # A conflict may not match the query or be in the ranking window.
         # Include historical rows written before conflict-aware recall.
-        refs, texts = set(), set()
-        with self._lock, self._connect() as conn:
-            for row in conn.execute("""SELECT content, metadata FROM conclusions
+        refs, texts = set(), {}
+        with self.atomic(), self._connect() as conn:
+            for row in conn.execute("""SELECT namespace, content, metadata FROM conclusions
                     WHERE namespace=? AND status='active'
                     AND (metadata LIKE '%conflicts_with%' OR metadata LIKE '%contradicts%')""", (namespace,)):
                 meta = _meta(dict(row))
                 if not (meta.get("conflicts_with") or meta.get("contradicts")):
                     continue
-                texts.add(_key(row["content"]))
+                texts.setdefault(_key(row["content"]), set()).add(self._claim_author(dict(row)))
                 refs.update(p["id"] for p in _legacy()._normalize_premises(meta.get("premises")) if p["type"] == "memory")
         return refs, texts
+
+    def _statement_disputed(self, statements, namespace, content, premises):
+        speakers = statements.get(_key(content))
+        if not speakers:
+            return False
+        # Only independent authenticated evidence can disambiguate identical
+        # wording. Unknown or mixed attribution stays conservatively blocked.
+        speaker = self._claim_author({"namespace": namespace, "metadata": {"premises": premises}})
+        return not speaker or None in speakers or speaker in speakers
 
     def _eligible(self, row, kind):
         meta = _meta(row)
@@ -255,7 +282,8 @@ class ReasoningMixin:
                 # Direct durable operator/tool memories stay usable. Derived
                 # memories must prove their own origin and cannot bootstrap it.
                 derived = bool(meta.get("premises") or meta.get("proposal_id") or row.get("source") in {"review_queue", "triage_review_queue", "dream_cycle"})
-                if _legacy()._memory_warning(row) or rid in disputed or _key(source) in statements:
+                if (_legacy()._memory_warning(row) or rid in disputed
+                        or self._statement_disputed(statements, namespace, source, meta.get("premises"))):
                     proof = False
                 elif not derived:
                     proof = _key(content) == _key(source) and certainty == "explicit"
@@ -271,7 +299,8 @@ class ReasoningMixin:
             # never proof merely because its metadata labels it explicit.
             valid.append(ref)
             supports.append(proof)
-        return valid, errors, bool(valid) and not errors and _key(content) not in statements and all(supports)
+        supported = bool(valid) and not errors and all(supports)
+        return valid, errors, supported and not self._statement_disputed(statements, namespace, content, valid)
 
     def add_conclusion(self, content, namespace="default", session_id="", peer_id="", scope="workspace", confidence=0.7,
                        metadata=None, *, certainty="", premises=None, support_summary="", caveats="", supersedes="",
@@ -315,7 +344,17 @@ class ReasoningMixin:
         slot = re.fullmatch(r"The user's (.+?) is (.+?)[.!]?", str(content), re.I)
         if slot:
             speaker = self._claim_author(row)
-            for other in self._reason_rows("conclusions", namespace):
+            # Use the existing active FTS index for the property, not a
+            # ranked window. Recheck exact slot and live message identity:
+            # Porter stemming and peer IDs alone cannot establish a match.
+            phrase = '"' + ("The user's " + slot[1] + " is").replace('"', '""') + '"'
+            with self._lock, self._connect() as conn:
+                candidates = conn.execute("""SELECT c.* FROM conclusions_fts AS f
+                    JOIN conclusions AS c ON c.id=f.id
+                    WHERE conclusions_fts MATCH ? AND c.namespace=? AND c.status='active'""",
+                    (phrase, namespace)).fetchall()
+            for candidate in candidates:
+                other = dict(candidate)
                 match = re.fullmatch(r"The user's (.+?) is (.+?)[.!]?", other["content"], re.I)
                 if (other["id"] != row["id"] and other["status"] == "active" and match
                         and _key(match[1]) == _key(slot[1]) and _key(match[2]) != _key(slot[2])
@@ -351,10 +390,17 @@ class ReasoningMixin:
             row = conn.execute("SELECT namespace FROM conclusions WHERE id=?", (conclusion_id,)).fetchone()
         if row:
             self._reason_namespace(row["namespace"])
-        result = super().update_conclusion_status(conclusion_id, status)
-        if row:
-            self._invalidate_representations(row["namespace"])
-        return result
+        with self.atomic():
+            result = super().update_conclusion_status(conclusion_id, status)
+            # An explicit retirement always supersedes automatic invalidation.
+            meta = _meta(result)
+            if meta.pop('invalidated_by_edit', None) is not None:
+                result['metadata'] = json.dumps(meta)
+                with self._connect() as conn:
+                    conn.execute('UPDATE conclusions SET metadata=? WHERE id=?', (result['metadata'], conclusion_id))
+            if row:
+                self._invalidate_representations(row["namespace"])
+            return result
 
     def update_memory(self, memory_id, *, content=None, status=None, memory_type=None, importance=None, confidence=None):
         old = self.get_memory(memory_id)
@@ -383,12 +429,12 @@ class ReasoningMixin:
         conn.execute("UPDATE memories SET metadata=? WHERE id=? AND namespace=?", (json.dumps(meta), mid, namespace))
         # Approved sibling claims cite the original message, not the memory.
         # Keep their message links as tombstones to prevent re-extraction.
-        rows = conn.execute("""SELECT id, content, metadata FROM conclusions WHERE namespace=? AND status='active'
+        rows = conn.execute("""SELECT id, content, metadata, status FROM conclusions WHERE namespace=?
                                AND (instr(metadata, ?) OR (content=? AND ? IS NOT NULL))""",
                             (namespace, mid, old["content"], proposal if isinstance(proposal, str) else None)).fetchall()
         for row in rows:
             claim = _meta(dict(row))
-            refs = _legacy()._normalize_premises(claim.get("premises"))
+            refs = claim.get('premises') or []
             direct = [p for p in refs if p["type"] == "memory" and p["id"] == mid]
             sibling = proposal and claim.get("proposal_id") == proposal and row["content"] == old["content"]
             if not direct and not sibling:
@@ -399,9 +445,27 @@ class ReasoningMixin:
                 claim["corrected_memory_id"] = mid
             claim.update(review_required=True, recall_blocked=True, confirmation_status="unverified",
                          evidence_integrity={"valid": False, "supported": False, "errors": ["source_corrected"]})
-            conn.execute("UPDATE conclusions SET status='archived', metadata=?, updated_at=? WHERE id=? AND namespace=?",
+            if row['status'] == 'active':
+                claim['invalidated_by_edit'] = mid
+            conn.execute("UPDATE conclusions SET status=CASE WHEN status='active' THEN 'archived' ELSE status END, metadata=?, updated_at=? WHERE id=? AND namespace=?",
                          (json.dumps(claim), _legacy()._now(), row["id"], namespace))
             conn.execute("DELETE FROM conclusions_fts WHERE id=?", (row["id"],))
+
+        # Never silently promote an unsupported proposal after losing its
+        # premise. Preserve the audit record and unrelated evidence links.
+        for table in ('review_queue', 'memories'):
+            for row in conn.execute(f'SELECT id, metadata FROM {table} WHERE namespace=? AND instr(metadata, ?)',
+                                    (namespace, mid)):
+                data = _meta(dict(row))
+                refs = data.get('premises') or []
+                kept = [p for p in refs if not (isinstance(p, dict) and p.get('type') == 'memory' and p.get('id') == mid)]
+                if len(kept) == len(refs):
+                    continue
+                data.update(premises=kept, corrected_memory_id=mid, review_required=True,
+                            confirmation_status='unverified', recall_blocked=True,
+                            evidence_integrity={'valid': False, 'supported': False, 'errors': ['source_corrected']})
+                conn.execute(f'UPDATE {table} SET metadata=? WHERE id=? AND namespace=?',
+                             (json.dumps(data), row['id'], namespace))
 
     def _assess_conclusion(self, row):
         row = dict(row)
@@ -459,9 +523,10 @@ class ReasoningMixin:
         disputed, statements = self._disputed_sources(namespace)
         for row in rows:
             meta = _meta(row)
-            if not include_archived and (row["id"] in disputed or _key(row["content"]) in statements):
+            if not include_archived and (row["id"] in disputed or self._statement_disputed(
+                    statements, namespace, row["content"], meta.get("premises"))):
                 continue
-            if not include_archived and (overflow or _key(row["content"]) in retired_text):
+            if not include_archived and (overflow or meta.get('recall_blocked') or retired_text.memory_blocked(row)):
                 continue
             candidate = {**row, "status": "active"} if include_archived and row.get("status") == "archived" else row
             if not self._eligible(candidate, "memory"):
@@ -490,19 +555,39 @@ class ReasoningMixin:
         retired, _, _ = self._retired_evidence(namespace)
         return [r for r in rows if not retired.blocked("turn", r) and self._eligible(r, "turn")]
 
+    def _multiple_speakers(self, namespace):
+        # Keep single-speaker wording compatible. A narrow query or limit=1
+        # must not make a shared namespace look like a single-speaker one.
+        first = None
+        with self._lock, self._connect() as conn:
+            for record in conn.execute("SELECT role, metadata FROM messages WHERE namespace=? AND role='user'",
+                                       (namespace,)):
+                message = dict(record)
+                if _verified(message):
+                    speaker = _meta(message)["provenance"]["author_id"]
+                    if first is not None and speaker != first:
+                        return True
+                    first = speaker
+        return False
+
     def reason_context(self, query, namespace="default", limit=8):
         legacy = _legacy()
         namespace = self._reason_namespace(namespace)
         limit = min(_bound(limit, 8), 20)
         rows = self.search_conclusions(query, namespace, max(limit * 2, 8))
-        ranked = [legacy._format_reasoned_item(r) for r in rows]
+        ranked = [{**legacy._format_reasoned_item(r), "attribution": _meta(r)["attribution"]} for r in rows]
         ranked.sort(key=lambda r: (not r["review_required"], r["rank"], r["id"]), reverse=True)
         ranked = ranked[:limit]
         memories = self.search_memories(query, namespace, limit, update_usage=False)
         messages = self.search_messages(query, namespace, min(5, limit))
         turns = self.search_turns(query, namespace, min(5, limit))
-        known = [r["content"] for r in ranked if not r["review_required"] and r["certainty"] in {"explicit", "deductive"}]
-        known.extend(m["content"] for m in memories if not legacy._memory_warning(m))
+        shared = self._multiple_speakers(namespace) if ranked or memories else False
+        known = [_attributed(r["content"], r["attribution"]["author_ids"]) if shared else r["content"] for r in ranked
+                 if not r["review_required"] and r["certainty"] in {"explicit", "deductive"}]
+        for memory in memories:
+            if not legacy._memory_warning(memory):
+                speaker = self._claim_author(memory) if shared else None
+                known.append(_attributed(memory["content"], [speaker] if speaker else []))
         caveats = [("Review required: " if r["review_required"] else "") + r["caveats"] for r in ranked][:limit]
         if self._retired_evidence(namespace)[2]:
             caveats.insert(0, 'Retirement index incomplete; recall paused until repair.')
@@ -579,17 +664,23 @@ class ReasoningMixin:
     def build_representation(self, namespace="default", peer_id="", kind="peer_context", limit=12):
         namespace = self._reason_namespace(namespace)
         with self._reasoning_lease(namespace):
-            rows = self._reason_rows("conclusions", namespace, _bound(limit, 12))
             selected = []
-            for row in rows:
-                if row.get("status") != "active" or not self._eligible(row, "conclusion"):
-                    continue
-                if peer_id and row.get("peer_id") != peer_id and row.get("scope") != "workspace":
-                    continue
-                row = self._assess_conclusion(row)
-                if not _meta(row)["review_required"]:
-                    selected.append(row)
-            content = "\n".join("- " + r["content"] for r in selected) or "No verified active conclusions yet."
+            limit = _bound(limit, 12)
+            with self.atomic(), self._connect() as conn:
+                rows = conn.execute("""SELECT * FROM conclusions WHERE namespace=? AND status='active'
+                    AND (?='' OR peer_id=? OR scope='workspace') ORDER BY created_at DESC, id DESC""",
+                    (namespace, peer_id, peer_id))
+                for candidate in rows:
+                    row = dict(candidate)
+                    if not self._eligible(row, "conclusion"):
+                        continue
+                    row = self._assess_conclusion(row)
+                    if not _meta(row)["review_required"]:
+                        selected.append(row)
+                        if len(selected) == limit:
+                            break
+            content = "\n".join("- " + _attributed(r["content"], _meta(r)["attribution"]["author_ids"])
+                                for r in selected) or "No verified active conclusions yet."
             from .security import memory_guard
             if memory_guard(content, namespace=namespace, memory_type="fact").get("quarantine"):
                 content, selected = "Derived context requires review.", []
@@ -676,7 +767,7 @@ class ReasoningMixin:
             raise ValueError("proposal not found")
         row = dict(raw)
         self._reason_namespace(row["namespace"])
-        with self._reasoning_lease(row["namespace"]):
+        with self._reasoning_lease(row["namespace"]), self.atomic():
             if action != "approve":
                 return super().review_proposal(proposal_id, action)
             # Re-read after locking: two concurrent reviews cannot approve the
@@ -685,6 +776,8 @@ class ReasoningMixin:
             if not row or row["status"] != "pending" or not self._eligible(row, "proposal"):
                 raise ValueError("only an eligible pending proposal can be approved")
             meta = _meta(row)
+            if meta.get('recall_blocked'):
+                raise ValueError('proposal has invalid or retired supporting evidence')
             refs, errors, proof = self._validate_evidence(meta.get("premises"), row["namespace"], content=row["content"], certainty=meta.get("certainty", "unspecified"))
             if meta.get("premises") and errors:
                 raise ValueError("proposal has invalid or retired supporting evidence")
@@ -697,7 +790,9 @@ class ReasoningMixin:
             memory = self.add_memory(row["content"], namespace=row["namespace"], memory_type=row["proposed_type"], source="review_queue", source_session=row.get("source_session") or "", confidence=row["confidence"], importance=0.65, metadata=memory_meta)
             conclusion = self.add_conclusion(row["content"], namespace=row["namespace"], certainty=meta.get("certainty", "unspecified"), premises=refs, metadata={"proposal_id": proposal_id}, extraction_method="manual", review_required=not proof)
             with self._lock, self._connect() as conn:
-                conn.execute("UPDATE review_queue SET status='approved',reviewed_at=? WHERE id=? AND status='pending'", (_legacy()._now(), proposal_id))
+                changed = conn.execute("UPDATE review_queue SET status='approved',reviewed_at=? WHERE id=? AND namespace=? AND status='pending'", (_legacy()._now(), proposal_id, row['namespace']))
+                if changed.rowcount != 1:
+                    raise ValueError('proposal was not approved exactly once')
             return {**row, "status": "approved", "memory": memory, "conclusion": conclusion}
 
     def triage_review_queue(self, namespace="default", limit=50, dry_run=True):

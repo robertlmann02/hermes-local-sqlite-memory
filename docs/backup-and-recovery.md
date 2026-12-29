@@ -18,7 +18,7 @@ file and deleting other namespaces can leave their bytes in free pages.
 
 ## Administrator and ordinary recovery
 
-In 1.1.1, CLI and provider SQLite operations default to the configured namespace,
+Since 1.1.1, CLI and provider SQLite operations default to the configured namespace,
 even for administrators. Select the exact same namespace at export and recovery.
 For example, in a disposable profile with private paths:
 
@@ -35,6 +35,20 @@ The provider tool takes `full: true` and `dry_run: false` for that operation;
 set `dry_run: true` explicitly for scoped tool previews, since scoped tool
 restore retains its apply default. The trusted library accepts a valid full
 logical snapshot into an empty database; a populated target requires `full=True`.
+
+For recovery, keep history and use a new bundle directory. Mann Memory 1.1.2
+rehearses the rollback snapshot during preview. If replacing a record would
+break a protected citation, both preview and apply refuse the operation. Keep
+the original and rehearse in a disposable copy of the target. After recovery,
+make a second backup and restore that backup into another disposable database.
+Check both expected search results and previously forgotten examples.
+
+Use `--active-only` for a filtered transfer, not as an archival copy. It omits
+suppressed conversation copies and dependent records, including cached summaries
+in workspaces with retirement history. Older filtered archives with conversations
+or summaries lack the filtering marker. Re-export from the original database
+with history rather than editing the manifest. Filtering does not physically
+erase the original records or change earlier backups.
 
 Legacy scoped archives must match exactly. Legacy full logical archives without
 a scope checksum are rejected. Keep originals and use a matching older reader

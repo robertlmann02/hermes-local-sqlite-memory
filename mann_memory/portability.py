@@ -5,18 +5,20 @@ allowlisted logical rows; only explicit administrator physical backups copy page
 """
 from __future__ import annotations
 
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, nullcontext
 from contextvars import ContextVar
-from functools import wraps
+from functools import lru_cache, wraps
 import hashlib
 import json
 import math
 import os
 from pathlib import Path
 import re
+import shutil
 import sqlite3
 import stat
 import tempfile
+from types import SimpleNamespace
 import uuid
 from typing import Any
 
@@ -217,10 +219,47 @@ class PortabilityMixin:
     def _export_header(self, namespace, include_archived):
         from . import __version__
         from ._legacy import _now
-        return {"exported_at": _now(), "record_type": "manifest", "format": "mann_memory_jsonl", "format_version": 2, "schema_version": 1, "package_version": __version__, "namespace": namespace or None, "include_archived": bool(include_archived), "unsafe_rows_excluded": not self._transfer_admin(), "tables": list(TABLES)}
+        header = {"exported_at": _now(), "record_type": "manifest", "format": "mann_memory_jsonl", "format_version": 2, "schema_version": 1, "package_version": __version__, "namespace": namespace or None, "include_archived": bool(include_archived), "unsafe_rows_excluded": not self._transfer_admin(), "tables": list(TABLES)}
+        if not include_archived:
+            header["retirement_filtered"] = True
+        return header
 
-    def _export_row_safe(self, conn, table, row, namespace, include_archived, cache, visiting=None, depth=0):
-        if self._transfer_admin():
+    @staticmethod
+    def _check_filtered_history(manifest, counts):
+        # Compatibility signal, not authorization: all normal validation still
+        # applies. A legacy filtered conversation has lost its suppression data.
+        if (manifest.get("include_archived") is False and manifest.get("retirement_filtered") is not True
+                and any(counts[name] for name in ("messages", "turns", "representations"))):
+            raise ValueError("legacy active-only conversations require re-export with retirement filtering")
+
+    @staticmethod
+    def _active_filter(conn):
+        # Borrow the source transaction. A second connection would both contend
+        # with our writer and risk observing a different retirement history.
+        from .retirement import Retirement, _refresh
+        source = SimpleNamespace(_lock=nullcontext(), _connect=lambda: nullcontext(conn))
+
+        @lru_cache(maxsize=32)
+        def index(namespace):
+            retired = Retirement(source, namespace)
+            if retired.incomplete:
+                raise ValueError("incomplete retirement index")
+            _refresh(conn)
+            return retired
+
+        kinds = {table: kind for kind, table in TYPE_TABLE.items()}
+
+        def blocked(table, row):
+            retired = index(row["namespace"])
+            if table == "representations":
+                # Older summaries may not record every contributing premise.
+                return bool(conn.execute("SELECT 1 FROM retirement_keys WHERE namespace=? LIMIT 1", (row["namespace"],)).fetchone())
+            return table in kinds and retired.blocked(kinds[table], row)
+
+        return blocked
+
+    def _export_row_safe(self, conn, table, row, namespace, include_archived, cache, visiting=None, depth=0, blocked=None):
+        if self._transfer_admin() and blocked is None:
             return True
         row = dict(row)
         if sum(len(v) for v in row.values() if isinstance(v, str)) > MAX_LINE:
@@ -230,6 +269,9 @@ class PortabilityMixin:
             return cache[key]
         if len(cache) >= MAX_ROWS:
             raise ValueError("transfer exceeds reference resource limit")
+        if blocked is not None and blocked(table, row):
+            cache[key] = False
+            return False
         if depth > 32 or row.get("namespace") != namespace or row.get("status") == "quarantined":
             return False
         visiting = set() if visiting is None else visiting
@@ -296,7 +338,7 @@ class PortabilityMixin:
                     return False
                 if eligible and "status" in target.keys() and target["status"] in ("quarantined", "deleted", "archived", "superseded", "rejected"):
                     return False
-                if not self._export_row_safe(conn, target_table, target, namespace, include_archived, cache, visiting, depth + 1):
+                if not self._export_row_safe(conn, target_table, target, namespace, include_archived, cache, visiting, depth + 1, blocked):
                     return False
             cache[key] = True
             return True
@@ -312,6 +354,7 @@ class PortabilityMixin:
         total_bytes = len(encoded_header)
         digest = hashlib.sha256()
         counts, excluded, scanned, cache = {}, 0, 0, {}
+        blocked = None if include_archived else self._active_filter(conn)
         for table in TABLES:
             where, params = [], []
             if namespace:
@@ -325,7 +368,7 @@ class PortabilityMixin:
                 scanned += 1
                 if scanned > MAX_ROWS:
                     raise ValueError("transfer exceeds resource limit")
-                if not self._export_row_safe(conn, table, row, namespace, include_archived, cache):
+                if not self._export_row_safe(conn, table, row, namespace or row["namespace"], include_archived, cache, blocked=blocked):
                     excluded += 1
                     continue
                 data = (_json({"record_type": "row", "table": table, "row": dict(row)}) + "\n").encode()
@@ -455,6 +498,7 @@ class PortabilityMixin:
         if manifest["format_version"] == 2:
             if footer is None or footer.get("sha256") != digest.hexdigest() or footer.get("table_counts") != counts or footer.get("records") != seen:
                 raise ValueError("transfer checksum mismatch")
+        self._check_filtered_history(manifest, counts)
         return counts
 
     def _validate_references(self, stage, conn, overwrite=True, replacement=False, scope=""):
@@ -738,7 +782,10 @@ class PortabilityMixin:
                         if not self._transfer_admin():
                             selected = sum(conn.execute(f"SELECT count(*) FROM {table} WHERE namespace=?", (namespace,)).fetchone()[0] for table in TABLES)
                             preserved_protected_rows = selected - stage.execute("SELECT count(*) FROM replaceable").fetchone()[0]
-                    if before and not dry_run:
+                    if before and dry_run:
+                        with tempfile.TemporaryFile() as rehearsal:
+                            self._snapshot_to_fd(conn, rehearsal.fileno(), namespace)
+                    elif before:
                         with self._transfer_file(before, output=True) as (outfd, _, _):
                             self._snapshot_to_fd(conn, outfd, namespace)
                     if replacement:
@@ -804,22 +851,31 @@ class PortabilityMixin:
                 stage.execute("INSERT INTO replaceable VALUES(?,?)", (table, ident))
                 if not stage.execute("SELECT 1 FROM rows WHERE table_name=? AND id=?", (table, ident)).fetchone():
                     stage.execute("INSERT OR IGNORE INTO removed VALUES(?)", (ident,))
-        if not stage.execute("SELECT 1 FROM removed LIMIT 1").fetchone():
+        if self._transfer_admin() and not stage.execute("SELECT 1 FROM removed LIMIT 1").fetchone():
             return
-        def referenced(value, depth=0):
+        stage.execute("CREATE INDEX replaceable_id ON replaceable(id)")
+
+        def referenced(value, protected, depth=0):
             if depth > 32:
                 raise ValueError("metadata nesting limit")
             if isinstance(value, str):
-                return bool(stage.execute("SELECT 1 FROM removed WHERE id=?", (value,)).fetchone())
+                # Even a same-ID replacement can invalidate a retained quote.
+                candidates = "replaceable" if protected else "removed"
+                return bool(stage.execute(f"SELECT 1 FROM {candidates} WHERE id=?", (value,)).fetchone())
             if isinstance(value, dict):
-                return any(referenced(v, depth + 1) for v in value.values())
+                return any(referenced(v, protected, depth + 1) for v in value.values())
             if isinstance(value, list):
-                return any(referenced(v, depth + 1) for v in value)
+                return any(referenced(v, protected, depth + 1) for v in value)
             return False
         for table in TABLES:
-            for row in conn.execute(f"SELECT * FROM {table} WHERE namespace!=?", (namespace,)):
+            for row in conn.execute(f"SELECT * FROM {table}"):
+                protected = row["namespace"] == namespace
+                if protected and (self._transfer_admin() or stage.execute("SELECT 1 FROM replaceable WHERE table_name=? AND id=?", (table, row["id"])).fetchone()):
+                    continue
                 values = dict(row)
-                if any(referenced(values.get(key)) for key in ("session_id", "source_session", "peer_id")) or referenced(_loads(values.get("metadata") or "{}")):
+                if any(referenced(values.get(key), protected) for key in ("session_id", "source_session", "peer_id")) or referenced(_loads(values.get("metadata") or "{}"), protected):
+                    if protected:
+                        raise ValueError("restore would replace evidence of a protected row")
                     raise ValueError("restore would break foreign references")
 
     def _logical_digest(self, conn):
@@ -896,6 +952,7 @@ class PortabilityMixin:
             page_size = conn.execute("PRAGMA page_size").fetchone()[0]
             conn.execute(f"PRAGMA max_page_count={MAX_BYTES // page_size}")
             copied, scanned, cache = 0, 0, {}
+            blocked = None if include_archived else self._active_filter(source)
             for table in TABLES:
                 conn.execute(f"DELETE FROM {table}")
                 where, params = [], []
@@ -909,7 +966,7 @@ class PortabilityMixin:
                     scanned += 1
                     if scanned > MAX_ROWS:
                         raise ValueError("transfer exceeds resource limit")
-                    if not self._export_row_safe(source, table, row, namespace, include_archived, cache):
+                    if not self._export_row_safe(source, table, row, namespace or row["namespace"], include_archived, cache, blocked=blocked):
                         continue
                     copied += 1
                     if copied > MAX_ROWS or len(_json(dict(row)).encode()) > MAX_LINE:
@@ -967,7 +1024,24 @@ class PortabilityMixin:
     def export_backup(self, output_dir, namespace="", include_archived=True, *, full=False, policy=None):
         namespace = self._archive_scope(namespace, full)
         with self._transfer_parent(output_dir, create=True) as (base, parent):
-            os.mkdir(base.name, mode=0o700, dir_fd=parent)
+            try:
+                os.stat(base.name, dir_fd=parent, follow_symlinks=False)
+            except FileNotFoundError:
+                pass
+            else:
+                raise ValueError("bundle destination already exists")
+            pending = ".bundle-" + uuid.uuid4().hex
+            os.mkdir(pending, mode=0o700, dir_fd=parent)
+            try:
+                result = self._write_bundle(base.with_name(pending), base, namespace, include_archived)
+                os.rename(pending, base.name, src_dir_fd=parent, dst_dir_fd=parent)
+            except BaseException:
+                shutil.rmtree(pending, dir_fd=parent)
+                raise
+            os.fsync(parent)
+            return result
+
+    def _write_bundle(self, base, published, namespace, include_archived):
         jsonl = base / "memory.jsonl"
         database = base / "memory.sqlite3"
         # One source read transaction supplies both artifacts.
@@ -986,16 +1060,18 @@ class PortabilityMixin:
         manifest = {"format": "mann_memory_export_backup", "format_version": 2, "schema_version": 1, "package_version": self._export_header(namespace, include_archived)["package_version"], "namespace": namespace or None, "table_counts": exported["table_counts"], "files": files}
         manifest_path = base / "manifest.json"
         with self._transfer_file(manifest_path, output=True) as (fd, _, _):
-            os.write(fd, (_json(manifest) + "\n").encode())
+            with os.fdopen(os.dup(fd), "wb") as fh:
+                fh.write((_json(manifest) + "\n").encode())
         checksums_path = base / "memory.sha256"
         checksums = "".join(f"{info['sha256']}  {info['path']}\n" for info in files.values())
         with self._transfer_file(checksums_path, output=True) as (fd, _, _):
-            os.write(fd, checksums.encode())
-        returned_files = {key: {**info, "path": str(base / info["path"])} for key, info in files.items()}
+            with os.fdopen(os.dup(fd), "wb") as fh:
+                fh.write(checksums.encode())
+        returned_files = {key: {**info, "path": str(published / info["path"])} for key, info in files.items()}
         for key, artifact in (("manifest", manifest_path), ("checksums", checksums_path)):
             with self._transfer_file(artifact) as (fd, _, _), os.fdopen(os.dup(fd), "rb") as fh:
-                returned_files[key] = {"path": str(artifact), "bytes": artifact.stat().st_size, "sha256": hashlib.file_digest(fh, "sha256").hexdigest()}
-        return {"bundle_dir": str(base), "manifest_path": str(manifest_path), "checksums_path": str(checksums_path), "schema_version": 1, "files": returned_files, "jsonl_export": {"path": str(jsonl), **exported}, "sqlite_backup": {"path": str(database), "bytes": database.stat().st_size, "schema_version": 1, "table_counts": exported["table_counts"]}}
+                returned_files[key] = {"path": str(published / artifact.name), "bytes": artifact.stat().st_size, "sha256": hashlib.file_digest(fh, "sha256").hexdigest()}
+        return {"bundle_dir": str(published), "manifest_path": returned_files["manifest"]["path"], "checksums_path": returned_files["checksums"]["path"], "schema_version": 1, "files": returned_files, "jsonl_export": {"path": returned_files["jsonl"]["path"], **exported}, "sqlite_backup": {"path": returned_files["sqlite"]["path"], "bytes": database.stat().st_size, "schema_version": 1, "table_counts": exported["table_counts"]}}
 
     def _validate_sqlite_archive(self, src, namespace, physical, *, schema):
         src.execute("PRAGMA trusted_schema=OFF")
@@ -1045,6 +1121,7 @@ class PortabilityMixin:
                 raise ValueError("SQLite scope checksum mismatch")
             if not namespace and (manifest.get("include_archived") is not True or manifest.get("unsafe_rows_excluded") is not False):
                 raise ValueError("full replacement requires an unfiltered archive")
+            self._check_filtered_history(manifest, digest["table_counts"])
         elif not physical:
             raise ValueError("SQLite manifest required")
         if namespace:
