@@ -5,7 +5,7 @@ allowlisted logical rows; only explicit administrator physical backups copy page
 """
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from contextvars import ContextVar
 from functools import wraps
 import hashlib
@@ -121,6 +121,15 @@ class PortabilityMixin:
     def _transfer_admin(self):
         policy = self._portability_policy()
         return policy is None or policy.admin
+
+    def _archive_scope(self, namespace, full):
+        if type(full) is not bool or not isinstance(namespace, str):
+            raise ValueError("invalid archive scope")
+        if full:
+            if namespace or not self._transfer_admin():
+                raise PermissionError("full archive requires administrator and no namespace")
+            return ""
+        return self._transfer_scope(namespace)
 
     @contextmanager
     def _transfer_parent(self, value, create=False):
@@ -243,6 +252,8 @@ class PortabilityMixin:
             scalar = {"memory_id": "memories", "proposal_id": "review_queue", "message_id": "messages", "peer_id": "peers", "session_id": "memory_sessions", "conclusion_id": "conclusions", "assistant_peer_id": "peers", "kept_id": "memories"}
             arrays = {"message_ids": "messages", "memory_ids": "memories", "conclusion_ids": "conclusions", "proposal_ids": "review_queue", "peer_ids": "peers", "session_ids": "memory_sessions", "turn_ids": "turns"}
             refs = []
+            if table == 'messages' and meta.get('turn_id'):
+                refs.append(('turns', meta['turn_id'], True))
             def metadata_refs(value, level=0):
                 if level > 32:
                     raise ValueError("metadata nesting limit")
@@ -334,6 +345,9 @@ class PortabilityMixin:
         with self._lock, self._connect() as conn, self._transfer_file(output_path, output=True) as (fd, _, path):
             with os.fdopen(os.dup(fd), "wb") as fh:
                 result = self._write_jsonl(conn, fh, namespace, include_archived)
+            os.lseek(fd, 0, os.SEEK_SET)
+            with os.fdopen(os.dup(fd), "rb") as fh:
+                self._rehearse_export(namespace, stream=fh)
         from ._legacy import _now
         return {"path": str(path), "exported_at": _now(), **result}
 
@@ -473,6 +487,11 @@ class PortabilityMixin:
                 target("memory_sessions", row["session_id"], namespace)
             if row.get("peer_id"):
                 target("peers", row["peer_id"], namespace)
+            if table == 'messages' and 'turn_id' in meta:
+                turn = target('turns', meta['turn_id'], namespace)
+                if (row['role'] not in ('user', 'assistant') or turn['session_id'] != row['session_id']
+                        or turn[row['role'] + '_content'] != row['content']):
+                    raise ValueError('invalid synchronized turn reference')
             for key in ("session_id", "source_session"):
                 label = row.get(key)
                 if label and (stage.execute("SELECT 1 FROM rows WHERE table_name='memory_sessions' AND id=?", (label,)).fetchone() or conn.execute("SELECT 1 FROM memory_sessions WHERE id=?", (label,)).fetchone()):
@@ -480,14 +499,31 @@ class PortabilityMixin:
             premises = meta.get("premises", [])
             if not isinstance(premises, list) or len(premises) > 1000:
                 raise ValueError("invalid premises")
+            historical = False
             for premise in premises:
                 if not isinstance(premise, dict) or premise.get("type") not in TYPE_TABLE:
                     raise ValueError("invalid premise")
-                evidence = target(TYPE_TABLE[premise["type"]], premise.get("id"), namespace)
+                # A retired premise can document a historical conclusion, never
+                # justify an active one. Only accept co-transferred evidence;
+                # quarantine, deletion, rejection and quote checks still apply.
+                kind = TYPE_TABLE[premise["type"]]
+                ident = premise.get("id")
+                history = self._transfer_admin() and table == "conclusions" and kind in ("memories", "conclusions")
+                evidence = target(kind, ident, namespace, eligible=not history)
+                if evidence.get("status") in ("archived", "superseded"):
+                    archived = stage.execute("SELECT payload FROM rows WHERE table_name=? AND id=?", (kind, ident)).fetchone()
+                    if not archived or json.loads(archived[0])["status"] != evidence["status"]:
+                        raise ValueError("ineligible reference")
+                    historical = True
                 quote = premise.get("quote")
                 text = "\n".join(str(evidence.get(k, "") or "") for k in ("content", "user_content", "assistant_content", "evidence"))
-                if quote and (not isinstance(quote, str) or quote not in text):
+                if "quote" in premise and (not isinstance(quote, str) or quote not in text):
                     raise ValueError("invalid evidence quote")
+            if historical and row.get("status") == "active":
+                row["status"] = "archived"
+                meta["recall_blocked"] = True
+                row["metadata"] = _json(meta)
+                stage.execute("UPDATE rows SET payload=? WHERE table_name=? AND id=?", (_json(row), table, row["id"]))
             if meta.get("supersedes"):
                 if table == "conclusions" and meta["supersedes"] == row["id"]:
                     raise ValueError("self supersession")
@@ -662,6 +698,7 @@ class PortabilityMixin:
                 digest = hashlib.file_digest(fh, "sha256").hexdigest()
             if info.get("bytes") != size or info.get("sha256") != digest:
                 raise ValueError("bundle checksum mismatch")
+        return manifest
 
     @_with_policy
     def preview_jsonl_import(self, input_path, namespace="", *, policy=None):
@@ -672,11 +709,12 @@ class PortabilityMixin:
         self._verify_bundle_member(input_path, "jsonl")
         return self._import_jsonl(input_path, namespace, dry_run, overwrite)
 
-    def _import_jsonl(self, input_path, namespace="", dry_run=True, overwrite=False, *, replacement=False, before=None):
+    def _import_jsonl(self, input_path, namespace="", dry_run=True, overwrite=False, *, replacement=False, before=None, allow_full=False):
         if type(dry_run) is not bool or type(overwrite) is not bool:
             raise ValueError("dry_run and overwrite must be booleans")
         namespace = self._transfer_scope(namespace)
         preserved_protected_rows = 0
+        impact = {}
         with self._lock, tempfile.TemporaryDirectory(prefix="mann-transfer-") as temp:
             stage_path = Path(temp) / "stage.sqlite3"
             stage = sqlite3.connect(str(stage_path))
@@ -694,6 +732,9 @@ class PortabilityMixin:
                     previews = self._preview_stage(stage, conn, overwrite, replacement)
                     if replacement:
                         self._check_removed_references(stage, conn, namespace)
+                        impact = self._replacement_impact(stage, conn, namespace)
+                        if not namespace and not allow_full and not self._empty_destination(conn):
+                            raise PermissionError("full replacement requires explicit authorization")
                         if not self._transfer_admin():
                             selected = sum(conn.execute(f"SELECT count(*) FROM {table} WHERE namespace=?", (namespace,)).fetchone()[0] for table in TABLES)
                             preserved_protected_rows = selected - stage.execute("SELECT count(*) FROM replaceable").fetchone()[0]
@@ -713,14 +754,41 @@ class PortabilityMixin:
                     # Dry runs execute the actual constraints in the transaction,
                     # then rollback, so they detect missing NOT NULL/UNIQUE values.
                     stats = self._apply_stage(stage, conn, overwrite, False)
+                    if replacement or not dry_run:
+                        self._rebuild_transfer_fts(conn, namespace)
                     if dry_run:
                         conn.rollback()
                         stats["inserted"] = stats["overwritten"] = 0
-                    else:
-                        self._rebuild_transfer_fts(conn, namespace)
-                return {"path": str(path), "dry_run": bool(dry_run), "overwrite": bool(overwrite), "namespace_override": namespace or None, "stats": stats, "table_counts": counts, "preserved_protected_rows": preserved_protected_rows, "previews": previews}
+                return {"path": str(path), "dry_run": bool(dry_run), "overwrite": bool(overwrite), "namespace_override": namespace or None, "stats": stats, "table_counts": counts, "preserved_protected_rows": preserved_protected_rows, "previews": previews, **impact}
             finally:
                 stage.close()
+
+    @staticmethod
+    def _empty_destination(conn):
+        # New databases have one seed workspace, but no operator records.
+        for table in TABLES:
+            for row in conn.execute(f"SELECT * FROM {table} LIMIT 2"):
+                if (table != "workspaces" or row["id"] != "ws_default" or row["namespace"] != "default"
+                        or row["created_at"] != row["updated_at"] or _loads(row["metadata"]) != {"source": "default_namespace"}):
+                    return False
+        return True
+
+    def _replacement_impact(self, stage, conn, namespace):
+        def empty():
+            return {"existing": 0, "incoming": 0, "replaced": 0}
+
+        counts = {namespace: empty()} if namespace else {}
+        for ns, number in stage.execute("SELECT namespace,count(*) FROM rows GROUP BY namespace"):
+            counts.setdefault(ns, empty())["incoming"] = number
+        for table in TABLES:
+            where = " WHERE namespace=?" if namespace else ""
+            for ns, number in conn.execute(f"SELECT namespace,count(*) FROM {table}{where} GROUP BY namespace", (namespace,) if namespace else ()):
+                item = counts.setdefault(ns, empty())
+                item["existing"] += number
+                item["replaced"] += number
+        if not self._transfer_admin():
+            counts[namespace]["replaced"] = stage.execute("SELECT count(*) FROM replaceable").fetchone()[0]
+        return {"affected_namespaces": sorted(counts), "row_counts": counts}
 
     def _check_removed_references(self, stage, conn, namespace):
         if not namespace:
@@ -784,15 +852,46 @@ class PortabilityMixin:
         with tempfile.TemporaryDirectory(prefix="mann-snapshot-") as temp:
             candidate = Path(temp) / "snapshot.sqlite3"
             manifest = self._logical_snapshot(source, candidate, namespace, include_archived)
+            self._rehearse_export(namespace, candidate=candidate)
             self._copy_private_archive(candidate, output_fd)
             return manifest
 
-    def _logical_snapshot(self, source, destination, namespace, include_archived=True):
+    @staticmethod
+    def _scratch_store(destination):
         from .database import DatabaseMixin
         from ._legacy import _Store
         class Snapshot(DatabaseMixin, _Store):
             pass
-        snapshot = Snapshot(Path(destination))
+        return Snapshot(Path(destination))
+
+    def _rehearse_export(self, namespace, *, candidate=None, physical=False, stream=None):
+        """Exercise the importer against an empty database, never the live writer."""
+        with tempfile.TemporaryDirectory(prefix="mann-verify-") as temp:
+            scratch = self._scratch_store(Path(temp) / "target.sqlite3")
+            with scratch._connect() as conn, closing(sqlite3.connect(Path(temp) / "stage.sqlite3")) as stage, tempfile.TemporaryFile() as data:
+                if candidate is not None:
+                    with closing(sqlite3.connect(candidate.as_uri() + "?mode=ro&immutable=1", uri=True)) as src:
+                        src.row_factory = sqlite3.Row
+                        src.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, MAX_LINE)
+                        src.setlimit(sqlite3.SQLITE_LIMIT_SQL_LENGTH, MAX_LINE)
+                        self._validate_sqlite_archive(src, namespace, physical, schema=conn)
+                        exported = self._write_jsonl(src, data, namespace, True)
+                        if exported["excluded_rows"]:
+                            raise ValueError("incomplete SQLite recovery")
+                    data.seek(0)
+                    stream = data
+                for table in TABLES:
+                    conn.execute(f"DELETE FROM {table}")
+                stage.execute(f"PRAGMA max_page_count={(MAX_BYTES * 2) // 4096}")
+                stage.execute("CREATE TABLE rows(table_name TEXT,id TEXT,namespace TEXT,payload TEXT,PRIMARY KEY(table_name,id))")
+                self._stage_jsonl(stream, stage, conn, namespace)
+                self._validate_references(stage, conn, replacement=True, scope=namespace)
+                self._apply_stage(stage, conn, True, False)
+                scratch._rebuild_fts_locked(conn)
+                conn.rollback()
+
+    def _logical_snapshot(self, source, destination, namespace, include_archived=True):
+        snapshot = self._scratch_store(destination)
         with snapshot._connect() as conn:
             page_size = conn.execute("PRAGMA page_size").fetchone()[0]
             conn.execute(f"PRAGMA max_page_count={MAX_BYTES // page_size}")
@@ -819,6 +918,9 @@ class PortabilityMixin:
                     conn.execute(f"INSERT INTO {table}(" + ",".join(columns) + ") VALUES (" + ",".join("?" for _ in columns) + ")", tuple(row))
             snapshot._rebuild_fts_locked(conn)
             manifest = {**self._export_header(namespace, include_archived), **self._logical_digest(conn), "format": "mann_memory_sqlite"}
+            # The row checksum alone cannot distinguish a single-namespace full
+            # database from a filtered snapshot. Bind the scope and flags too.
+            manifest["manifest_sha256"] = hashlib.sha256(_json(manifest).encode()).hexdigest()
             conn.execute("CREATE TABLE mann_memory_portability_manifest(manifest TEXT NOT NULL)")
             conn.execute("INSERT INTO mann_memory_portability_manifest VALUES(?)", (_json(manifest),))
         with snapshot._connect() as conn:
@@ -827,10 +929,10 @@ class PortabilityMixin:
         return manifest
 
     @_with_policy
-    def backup_sqlite(self, output_path, *, namespace="", physical=False, policy=None):
+    def backup_sqlite(self, output_path, *, namespace="", full=False, physical=False, policy=None):
         if type(physical) is not bool:
             raise ValueError("physical must be a boolean")
-        namespace = self._transfer_scope(namespace)
+        namespace = self._archive_scope(namespace, full)
         if physical and not self._transfer_admin():
             raise PermissionError("physical backup requires administrator")
         if physical and namespace:
@@ -849,6 +951,7 @@ class PortabilityMixin:
                         counts = self._all_table_counts(dst)
                     finally:
                         dst.close()
+                    self._rehearse_export(namespace, candidate=candidate, physical=True)
                     self._copy_private_archive(candidate, fd)
             else:
                 logical_manifest = self._snapshot_to_fd(src, fd, namespace)
@@ -861,8 +964,8 @@ class PortabilityMixin:
         return {"path": str(path), "bytes": path.stat().st_size, "table_counts": counts, "schema_version": 1, "physical": bool(physical), "sha256": digest, "manifest": manifest, "created_at": _now()}
 
     @_with_policy
-    def export_backup(self, output_dir, namespace="", include_archived=True, *, policy=None):
-        namespace = self._transfer_scope(namespace)
+    def export_backup(self, output_dir, namespace="", include_archived=True, *, full=False, policy=None):
+        namespace = self._archive_scope(namespace, full)
         with self._transfer_parent(output_dir, create=True) as (base, parent):
             os.mkdir(base.name, mode=0o700, dir_fd=parent)
         jsonl = base / "memory.jsonl"
@@ -872,7 +975,9 @@ class PortabilityMixin:
             with self._transfer_file(jsonl, output=True) as (fd, _, _), os.fdopen(os.dup(fd), "wb") as fh:
                 exported = self._write_jsonl(src, fh, namespace, include_archived)
             with self._transfer_file(database, output=True) as (outfd, _, _):
-                self._snapshot_to_fd(src, outfd, namespace, include_archived)
+                snapshot = self._snapshot_to_fd(src, outfd, namespace, include_archived)
+                if snapshot["sha256"] != exported["sha256"]:
+                    raise ValueError("bundle records differ")
         files = {}
         for key, path in (("jsonl", jsonl), ("sqlite", database)):
             with self._transfer_file(path) as (fd, _, _), os.fdopen(os.dup(fd), "rb") as fh:
@@ -892,18 +997,24 @@ class PortabilityMixin:
                 returned_files[key] = {"path": str(artifact), "bytes": artifact.stat().st_size, "sha256": hashlib.file_digest(fh, "sha256").hexdigest()}
         return {"bundle_dir": str(base), "manifest_path": str(manifest_path), "checksums_path": str(checksums_path), "schema_version": 1, "files": returned_files, "jsonl_export": {"path": str(jsonl), **exported}, "sqlite_backup": {"path": str(database), "bytes": database.stat().st_size, "schema_version": 1, "table_counts": exported["table_counts"]}}
 
-    def _validate_sqlite_archive(self, src, namespace, physical):
+    def _validate_sqlite_archive(self, src, namespace, physical, *, schema):
         src.execute("PRAGMA trusted_schema=OFF")
         src.execute("PRAGMA query_only=ON")
-        if src.execute("SELECT 1 FROM sqlite_master WHERE type IN ('trigger','view') LIMIT 1").fetchone():
-            raise ValueError("unsafe backup schema")
-        with self._connect() as schema:
-            expected = {r[0]: (r[1], r[2]) for r in schema.execute("SELECT name,type,sql FROM sqlite_master") if r[0] != "mann_memory_portability_manifest"}
+        expected = {r[0]: (r[1], r[2]) for r in schema.execute("SELECT name,type,sql FROM sqlite_master") if r[0] != "mann_memory_portability_manifest"}
+        from .retirement import _SCHEMA as retirement_schema
+        # Physical snapshots may contain the built-in retirement queue. Never
+        # execute or import these objects, or trust caller-provided definitions.
+        for name, sql in src.execute("SELECT name,sql FROM sqlite_master WHERE type IN ('trigger','view')"):
+            if not physical or name not in retirement_schema or retirement_schema[name] != sql:
+                raise ValueError("unsafe backup schema")
+        if physical:
+            for name, sql in retirement_schema.items():
+                expected[name] = (sql.split()[1].lower(), sql)
         actual = {r[0]: (r[1], r[2]) for r in src.execute("SELECT name,type,sql FROM sqlite_master") if r[0] != "mann_memory_portability_manifest"}
         optional_indexes = {"idx_turns_ns_created", "idx_memories_ns_updated", "idx_messages_ns_peer"}
         if any(name not in expected or expected[name] != definition for name, definition in actual.items()):
             raise ValueError("backup schema differs from audited schema")
-        if set(expected) - set(actual) - optional_indexes:
+        if set(expected) - set(actual) - optional_indexes - retirement_schema.keys():
             raise ValueError("incomplete backup schema")
         if src.execute("PRAGMA quick_check").fetchone()[0] != "ok":
             raise ValueError("invalid backup database")
@@ -925,10 +1036,17 @@ class PortabilityMixin:
                 raise ValueError("unsupported SQLite manifest")
             if any(manifest.get(k) != v for k, v in digest.items()):
                 raise ValueError("SQLite manifest checksum mismatch")
-            if namespace and manifest.get("namespace") != namespace:
+            if physical or "namespace" not in manifest or manifest["namespace"] != (namespace or None):
                 raise PermissionError("SQLite manifest namespace mismatch")
-        elif not physical and not self._transfer_admin():
-            raise ValueError("scoped SQLite manifest required")
+            checksum = manifest.pop("manifest_sha256", None)
+            # Legacy scoped snapshots can be confined to the exact requested
+            # namespace. Never widen an unbound legacy manifest to full scope.
+            if (not namespace or checksum is not None) and checksum != hashlib.sha256(_json(manifest).encode()).hexdigest():
+                raise ValueError("SQLite scope checksum mismatch")
+            if not namespace and (manifest.get("include_archived") is not True or manifest.get("unsafe_rows_excluded") is not False):
+                raise ValueError("full replacement requires an unfiltered archive")
+        elif not physical:
+            raise ValueError("SQLite manifest required")
         if namespace:
             for table in TABLES + ("memories_fts", "turns_fts", "messages_fts", "conclusions_fts"):
                 if src.execute(f"SELECT 1 FROM {table} WHERE namespace IS NOT ? LIMIT 1", (namespace,)).fetchone():
@@ -953,10 +1071,10 @@ class PortabilityMixin:
         return digest
 
     @_with_policy
-    def restore_sqlite(self, input_path, *, namespace="", physical=False, policy=None):
-        if type(physical) is not bool:
-            raise ValueError("physical must be a boolean")
-        namespace = self._transfer_scope(namespace)
+    def restore_sqlite(self, input_path, *, namespace="", physical=False, full=False, dry_run=False, policy=None):
+        if type(physical) is not bool or type(dry_run) is not bool:
+            raise ValueError("physical and dry_run must be booleans")
+        namespace = self._archive_scope(namespace, full)
         if physical:
             if not self._transfer_admin():
                 raise PermissionError("physical restore requires administrator")
@@ -965,7 +1083,9 @@ class PortabilityMixin:
         # Even administrator physical archives are applied as allowlisted logical
         # rows in one transaction. Imported schema/code/pages never replace the
         # live database, avoiding unsafe file replacement and enabling rollback.
-        self._verify_bundle_member(input_path, "sqlite")
+        bundle = self._verify_bundle_member(input_path, "sqlite")
+        if bundle is not None and (physical or bundle.get("namespace", ...) != (namespace or None)):
+            raise PermissionError("bundle scope mismatch")
         with self._transfer_file(input_path) as (fd, _, path), tempfile.TemporaryDirectory(prefix="mann-restore-") as scratch:
             # Copy the protected, sidecar-free input descriptor into a private
             # stable path for SQLite. Never let SQLite follow a caller path, and
@@ -987,16 +1107,23 @@ class PortabilityMixin:
                 src.row_factory = sqlite3.Row
                 src.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, MAX_LINE)
                 src.setlimit(sqlite3.SQLITE_LIMIT_SQL_LENGTH, MAX_LINE)
-                self._validate_sqlite_archive(src, namespace, physical)
+                with self._scratch_store(Path(scratch) / "schema.sqlite3")._connect() as schema:
+                    digest = self._validate_sqlite_archive(src, namespace, physical, schema=schema)
+                if bundle and bundle.get("table_counts") != digest["table_counts"]:
+                    raise ValueError("bundle records differ")
                 temp = Path(input_path).parent / (".restore-" + uuid.uuid4().hex + ".jsonl")
                 with self._transfer_file(temp, output=True) as (outfd, _, _), os.fdopen(os.dup(outfd), "wb") as fh:
-                    self._write_jsonl(src, fh, namespace, True)
+                    exported = self._write_jsonl(src, fh, namespace, True)
+                    if exported["excluded_rows"]:
+                        raise ValueError("incomplete SQLite recovery")
                 try:
                     before = Path(input_path).parent / ("pre-restore-" + uuid.uuid4().hex + ".sqlite3")
-                    result = self._import_jsonl(str(temp), namespace, False, True, replacement=True, before=str(before))
+                    # Authority to replace is not an instruction to replace.
+                    allow_full = full or physical
+                    result = self._import_jsonl(str(temp), namespace, dry_run, True, replacement=True, before=str(before), allow_full=allow_full)
                 finally:
                     temp.unlink(missing_ok=True)
-                return {"restored_from": str(path), "pre_restore_backup": str(before), "schema_version": 1, "physical_source": bool(physical), "applied_logically": True, **result}
+                return {**result, "path": str(path), "restored_from": str(path), "pre_restore_backup": None if dry_run else str(before), "schema_version": 1, "physical_source": physical, "applied_logically": not dry_run}
             except sqlite3.DatabaseError:
                 raise ValueError("invalid backup database") from None
             finally:

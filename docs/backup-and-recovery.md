@@ -18,6 +18,35 @@ file and deleting other namespaces can leave their bytes in free pages.
 
 ## Administrator and ordinary recovery
 
+In 1.1.1, CLI and provider SQLite operations default to the configured namespace,
+even for administrators. Select the exact same namespace at export and recovery.
+For example, in a disposable profile with private paths:
+
+```bash
+mann-memory --admin --database source.db portability export-backup bundle --namespace alpha
+mann-memory --admin --database scratch.db portability restore-sqlite bundle/memory.sqlite3 --namespace alpha
+mann-memory --admin --database scratch.db portability restore-sqlite bundle/memory.sqlite3 --namespace alpha --apply
+```
+
+CLI restore previews by default. Check `affected_namespaces` and `row_counts`
+(existing, incoming and replaced) before `--apply`. Use `--full` instead of
+`--namespace` on both commands only for deliberate administrator-wide recovery.
+The provider tool takes `full: true` and `dry_run: false` for that operation;
+set `dry_run: true` explicitly for scoped tool previews, since scoped tool
+restore retains its apply default. The trusted library accepts a valid full
+logical snapshot into an empty database; a populated target requires `full=True`.
+
+Legacy scoped archives must match exactly. Legacy full logical archives without
+a scope checksum are rejected. Keep originals and use a matching older reader
+only in an isolated empty database before making a new verified export. Do not
+strip a manifest or substitute physical mode. Export rehearsal validates logical
+recovery, not the identity of the sender. Archived premises must be transferred
+with their history; dependent claims are retired on recovery. Invalid references,
+including deleted evidence, can still prevent export. Investigate rather than
+discarding records. For rollback, rehearse the pre-restore snapshot in another
+empty database, check record counts and searches, then preview it against the
+intended target with the same scope before applying.
+
 An explicitly trusted administrator can create a physical database-wide backup
 and recover from a full physical archive through the library's
 `backup_sqlite(..., physical=True)` and `restore_sqlite(..., physical=True)`

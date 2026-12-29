@@ -125,13 +125,22 @@ class AuthorizedStore:
             raise AttributeError(name)
         def authorized(*args, **kwargs):
             from . import _legacy
-            template = getattr(_legacy._Store, name, None)
+            transfer = name in {"backup_sqlite", "restore_sqlite", "export_backup"}
+            template = None if transfer else getattr(_legacy._Store, name, None)
             signature = inspect.signature(template) if template else inspect.signature(method)
             if template:
                 signature = signature.replace(parameters=list(signature.parameters.values())[1:])
             bound = signature.bind(*args, **kwargs)
             values = bound.arguments
-            if "namespace" in signature.parameters:
+            if transfer:
+                if "policy" in values:
+                    raise PermissionError("cannot override caller policy")
+                values["policy"] = self.policy
+            if transfer and values.get("full") is True:
+                self.policy.require_admin()
+                if "namespace" in values:
+                    raise ValueError("full conflicts with namespace")
+            elif "namespace" in signature.parameters:
                 values["namespace"] = self.policy.resolve(values.get("namespace", None))
             ns = values.get("namespace")
             restricted_shared = not self.policy.admin and ns in self.policy.read_only_namespaces

@@ -3,6 +3,25 @@
 Mann Memory distinguishes stored content, source attribution, and derived claims.
 An evidence link makes a claim inspectable; it does not make the claim true.
 
+## Conversation identity and retirement
+
+Synchronization commits the turn, nonblank messages and search rows together.
+Replay detection needs a matching current transcript entry with a stable `id`,
+`message_id` or `event_id`. The key includes session and speaker within the
+namespace. Without an ID, identical words can represent separate events.
+Extraction filters the session and participant before taking the recent window.
+It groups observations by authenticated speaker, not by display name or wording.
+This does not identify an anonymous speaker or provide per-user access controls
+within a shared workspace.
+
+The first open creates a derived retirement index and populates it from existing
+history. Subsequent lookups check indexed keys rather than a fixed retirement
+window. If the index schema is incomplete, recall pauses. Inspect a backup and
+rehearse reopening a copy before repair. Do not delete archived rows. New
+messages link to turns by ID; older copies use conservative same-session, role
+and text matching, which may hide identical repeats. Forgetting suppresses recall,
+not physical storage or existing backup copies.
+
 ## Conclusion metadata
 
 Conclusions can include premise references, quoted evidence, a support summary,

@@ -127,14 +127,20 @@ def test_retention_is_inspection_only_and_preserves_originals(store):
         assert conn.execute("SELECT status FROM conclusions WHERE id=?", (conclusion["id"],)).fetchone()[0] == "archived"
 
 
-def test_retirement_window_overflow_is_fail_closed_and_visible(store):
+def test_incomplete_retirement_index_is_fail_closed_and_visible(store):
     message(store)
     with store._connect() as conn:
         conn.executemany("INSERT INTO conclusions(id, namespace, scope, content, confidence, status, created_at, updated_at, metadata) VALUES(?, 'alpha', 'workspace', ?, .5, 'archived', '2020-01-01', '2020-01-01', '{}')", [(f"con_retired_{i}", f"Synthetic retired claim {i}.") for i in range(1001)])
+    assert store.extract_conclusions('alpha', dry_run=True)['proposed_conclusions'] == 1
+    with store._connect() as conn:
+        conn.execute('DROP TRIGGER retire_conclusions_INSERT_NEW')
     assert store.extract_conclusions("alpha")["created_conclusions"] == 0
     context = store.reason_context("", "alpha")
     assert not context["what_we_know"]
-    assert any("safety window exceeded" in c for c in context["caveats"])
+    assert any("retirement index incomplete" in c.lower() for c in context["caveats"])
+    assert not context['messages']
+    store._init_db()
+    assert store.extract_conclusions('alpha')['created_conclusions'] == 1
 
 
 def test_evidence_node_budget_fails_closed(store):

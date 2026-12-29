@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.1.1
+
+- Match SQLite recovery to the archive scope. Preview affected workspaces and
+  counts before applying. Validate exports against a disposable recovery target
+  and preserve historical references without reviving archived evidence.
+- Mirror committed Hermes replacements and removals by exact entry. Withdraw
+  obsolete conclusions, label unsupported edits and keep disputed source facts
+  out of known context.
+- Index retired evidence instead of pausing recall at 1,001 records. Distinguish
+  duplicate cleanup from forgetting and follow linked messages to their turns.
+- Commit each synchronized turn with its messages and search entries. Use stable
+  event IDs for retries, filter before limiting and group by authenticated speaker.
+- Require all nine executed intelligence probes. The historical audit remains
+  pinned; unsupported capabilities are not counted as passes.
+
 ## Documentation update — 2026-12-13
 
 - Present Mann Memory as an independent MannIndustries product with a benefit-led

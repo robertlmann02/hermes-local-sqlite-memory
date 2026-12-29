@@ -173,6 +173,8 @@ def mann_memory_command(args):
         })))
     elif cmd == "portability":
         payload = {"action": args.portability_action}
+        if getattr(args, "full", False):
+            payload["full"] = True
         if getattr(args, "path", None):
             payload["path"] = str(args.path)
         if getattr(args, "namespace", None) is not None:
@@ -313,7 +315,6 @@ def register_cli(subparser) -> None:
     export_backup = portability_subs.add_parser("export-backup", help="Create a portable bundle: JSONL export, SQLite backup, manifest, and checksums")
     export_backup.set_defaults(portability_action="export_backup", func=mann_memory_command)
     export_backup.add_argument("path", type=Path, help="Output directory or bundle path")
-    export_backup.add_argument("--namespace", default=None, help="Optional namespace filter")
     export_backup.add_argument("--include-archived", action="store_true", default=True, help="Include archived/deleted rows (default)")
     export_backup.add_argument("--active-only", dest="include_archived", action="store_false", help="Export only active status rows where supported")
     migrations = portability_subs.add_parser("migrations", help="Show schema migration history")
@@ -321,6 +322,13 @@ def register_cli(subparser) -> None:
     restore_sqlite = portability_subs.add_parser("restore-sqlite", help="Restore the SQLite DB from a backup file")
     restore_sqlite.set_defaults(portability_action="restore_sqlite", func=mann_memory_command)
     restore_sqlite.add_argument("path", type=Path)
+    for command in (backup_sqlite, export_backup, restore_sqlite):
+        scope = command.add_mutually_exclusive_group()
+        scope.add_argument("--namespace", help="Exact namespace (default: configured namespace)")
+        scope.add_argument("--full", action="store_true", help="All namespaces; administrator only")
+    mode = restore_sqlite.add_mutually_exclusive_group()
+    mode.add_argument("--dry-run", dest="dry_run", action="store_true", default=True, help="Preview replacement (default)")
+    mode.add_argument("--apply", dest="dry_run", action="store_false", help="Replace the verified scope after a pre-restore snapshot")
     import_jsonl = portability_subs.add_parser("import-jsonl", help="Import JSONL export; dry-run previews conflicts by default")
     import_jsonl.set_defaults(portability_action="import_jsonl", func=mann_memory_command)
     import_jsonl.add_argument("path", type=Path)

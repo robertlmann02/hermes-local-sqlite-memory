@@ -46,7 +46,10 @@ def test_validated_admin_full_logical_restore_replaces_all_namespaces(tmp_path):
     source.backup_sqlite(str(archive))
     target = _Store(tmp_path / "target.sqlite3")
     discarded = target.add_memory("newer gamma record", namespace="gamma")
-    result = target.restore_sqlite(str(archive), policy=AccessPolicy(trusted_admin=True))
+    with pytest.raises(PermissionError):
+        target.restore_sqlite(str(archive), policy=AccessPolicy(trusted_admin=True))
+    assert target.get_memory(discarded['id'])
+    result = target.restore_sqlite(str(archive), policy=AccessPolicy(trusted_admin=True), full=True)
     assert result["applied_logically"] is True
     assert result["physical_source"] is False
     assert Path(result["pre_restore_backup"]).is_file()
@@ -73,6 +76,6 @@ def test_restore_apply_failure_rolls_back_all_logical_and_fts_rows(tmp_path, mon
 
     monkeypatch.setattr(target, "_rebuild_transfer_fts", fail_after_apply)
     with pytest.raises(RuntimeError, match="post-apply FTS failure"):
-        target.restore_sqlite(str(archive), policy=policy)
+        target.restore_sqlite(str(archive), policy=policy, full=not scoped)
     assert logical_rows(target) == before
     assert target.database_integrity()["ok"]

@@ -1,6 +1,7 @@
 """SQLite lifecycle hardening without changing the native storage API."""
 from __future__ import annotations
 
+from contextlib import contextmanager
 import os
 from pathlib import Path
 import sqlite3
@@ -27,6 +28,12 @@ class ClosingConnection(sqlite3.Connection):
 
     def __exit__(self, *exc):
         try:
+            # Keep derived retirement keys atomic with their source writes.
+            # Legacy stores and logical snapshots do not install this index.
+            if (exc[0] is None and self.in_transaction and self.total_changes
+                    and self.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='retirement_pending'").fetchone()):
+                from .retirement import _refresh
+                _refresh(self)
             return super().__exit__(*exc)
         finally:
             self.close()
@@ -72,9 +79,42 @@ class DatabaseMixin:
             except FileExistsError:
                 if not directory.is_dir():
                     raise ValueError("unsafe database directory") from None
+        self._transaction = threading.local()
         super().__init__(db_path)
 
+    @contextmanager
+    def atomic(self):
+        """Join ordinary store operations in one thread-local BEGIN IMMEDIATE."""
+        with self._lock, self._connect() as conn:
+            if getattr(self._transaction, 'conn', None) is not None:
+                yield
+                return
+            self._transaction.conn = conn
+            try:
+                yield
+            finally:
+                del self._transaction.conn
+
+    @staticmethod
+    @contextmanager
+    def _borrow(conn):
+        # A nested context may fail and be caught by its caller. Preserve
+        # rollback semantics without committing or closing the outer writer.
+        conn.execute('SAVEPOINT store_operation')
+        try:
+            yield conn
+        except BaseException:
+            if conn.in_transaction:
+                conn.execute('ROLLBACK TO store_operation')
+                conn.execute('RELEASE store_operation')
+            raise
+        else:
+            conn.execute('RELEASE store_operation')
+
     def _connect(self):
+        current_transaction = getattr(self._transaction, 'conn', None)
+        if current_transaction is not None:
+            return self._borrow(current_transaction)
         path = Path(self.db_path)
         # Never open/close auxiliary file descriptors on an existing SQLite DB
         # or SHM: POSIX close releases *all* process fcntl locks on that inode,

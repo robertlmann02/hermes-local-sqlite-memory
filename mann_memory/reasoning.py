@@ -123,14 +123,22 @@ class ReasoningMixin:
         finally:
             os.close(fd)
 
-    def _reason_rows(self, table, namespace, limit=200):
+    def _reason_rows(self, table, namespace, limit=200, *, session_id="", peer_id=""):
         namespace = self._reason_namespace(namespace)
         if table not in _TABLES.values():
             raise ValueError("unsupported evidence table")
+        where = "namespace=?"
+        args = [namespace]
+        if session_id:
+            where += " AND session_id=?"
+            args.append(session_id)
+        if peer_id:
+            where += " AND peer_id=?"
+            args.append(peer_id)
         with self._lock, self._connect() as conn:
             return [dict(r) for r in conn.execute(
-                f"SELECT * FROM {table} WHERE namespace=? ORDER BY created_at DESC, id DESC LIMIT ?",
-                (namespace, _bound(limit))).fetchall()]
+                f"SELECT * FROM {table} WHERE {where} ORDER BY created_at DESC, id DESC LIMIT ?",
+                (*args, _bound(limit))).fetchall()]
 
     def _reason_row(self, kind, rid, namespace):
         namespace = self._reason_namespace(namespace)
@@ -141,23 +149,31 @@ class ReasoningMixin:
             row = conn.execute(f"SELECT * FROM {table} WHERE id=? AND namespace=?", (rid, namespace)).fetchone()
         return dict(row) if row else None
 
-    def _retired_evidence(self, namespace):
-        """Bounded query, fail closed when the retirement window is exceeded.
-
-        References stay logical IDs in existing metadata for JSONL portability.
-        Physical purge must retain tombstones to prevent re-extraction.
-        """
-        namespace = self._reason_namespace(namespace)
+    def _init_db(self):
+        from .retirement import install
+        super()._init_db()
         with self._lock, self._connect() as conn:
-            rows = conn.execute("SELECT content, metadata FROM conclusions WHERE namespace=? AND status!='active' ORDER BY updated_at DESC, id LIMIT 1001", (namespace,)).fetchall()
-            memories = conn.execute("SELECT content, metadata FROM memories WHERE namespace=? AND status!='active' ORDER BY updated_at DESC, id LIMIT 1001", (namespace,)).fetchall()
-        rows = [dict(r) for r in rows] + [dict(r) for r in memories]
+            install(conn)
+
+    def _retired_evidence(self, namespace):
+        from .retirement import Retirement
+        index = Retirement(self, self._reason_namespace(namespace))
+        return index, index, index.incomplete
+
+    def _disputed_sources(self, namespace):
+        # A conflict may not match the query or be in the ranking window.
+        # Include historical rows written before conflict-aware recall.
         refs, texts = set(), set()
-        for row in rows:
-            texts.add(_key(row.get("content")))
-            for ref in _legacy()._normalize_premises(_meta(row).get("premises", [])):
-                refs.add((ref["type"], ref["id"]))
-        return refs, texts, len(rows) >= 1001
+        with self._lock, self._connect() as conn:
+            for row in conn.execute("""SELECT content, metadata FROM conclusions
+                    WHERE namespace=? AND status='active'
+                    AND (metadata LIKE '%conflicts_with%' OR metadata LIKE '%contradicts%')""", (namespace,)):
+                meta = _meta(dict(row))
+                if not (meta.get("conflicts_with") or meta.get("contradicts")):
+                    continue
+                texts.add(_key(row["content"]))
+                refs.update(p["id"] for p in _legacy()._normalize_premises(meta.get("premises")) if p["type"] == "memory")
+        return refs, texts
 
     def _eligible(self, row, kind):
         meta = _meta(row)
@@ -173,7 +189,7 @@ class ReasoningMixin:
         content = row.get("content", row.get("user_content", ""))
         return not memory_guard(content, namespace=row["namespace"], memory_type="fact").get("quarantine")
 
-    def _validate_evidence(self, premises, namespace, *, content="", certainty="unspecified", seen=None, budget=None, retirement=None):
+    def _validate_evidence(self, premises, namespace, *, content="", certainty="unspecified", seen=None, budget=None, retirement=None, disputes=None):
         valid, errors, supports = [], [], []
         if isinstance(premises, str):
             try:
@@ -200,6 +216,8 @@ class ReasoningMixin:
             return [], ["retirement_window_exceeded"], False
         if not normalized:
             return [], errors + ["missing_evidence"], False
+        disputes = self._disputed_sources(namespace) if disputes is None else disputes
+        disputed, statements = disputes
         # A malformed ref must not disappear silently while the remaining refs
         # upgrade a claim. Ignore only the legacy string/list representation.
         if isinstance(premises, list) and len(premises) != len(normalized):
@@ -217,7 +235,7 @@ class ReasoningMixin:
             if not row:
                 errors.append("missing_or_foreign_evidence")
                 continue
-            if (kind, rid) in retired or _key(row.get("content")) in retired_text or not self._eligible(row, kind):
+            if retired.blocked(kind, row) or not self._eligible(row, kind):
                 errors.append("ineligible_or_retired_evidence")
                 continue
             source = row.get("user_content", "") if kind == "turn" else row.get("content", "")
@@ -237,21 +255,23 @@ class ReasoningMixin:
                 # Direct durable operator/tool memories stay usable. Derived
                 # memories must prove their own origin and cannot bootstrap it.
                 derived = bool(meta.get("premises") or meta.get("proposal_id") or row.get("source") in {"review_queue", "triage_review_queue", "dream_cycle"})
-                if not derived and not meta.get("imported") and meta.get("provenance", {}).get("origin") != "imported":
+                if _legacy()._memory_warning(row) or rid in disputed or _key(source) in statements:
+                    proof = False
+                elif not derived:
                     proof = _key(content) == _key(source) and certainty == "explicit"
                 elif meta.get("premises"):
-                    _, e, supported = self._validate_evidence(meta["premises"], namespace, content=source, certainty=meta.get("certainty", "explicit"), seen=seen | {(kind, rid)}, budget=budget, retirement=retirement)
+                    _, e, supported = self._validate_evidence(meta["premises"], namespace, content=source, certainty=meta.get("certainty", "explicit"), seen=seen | {(kind, rid)}, budget=budget, retirement=retirement, disputes=disputes)
                     proof = supported and not e and _key(content) == _key(source) and certainty == "explicit"
             elif kind == "conclusion":
                 meta = _meta(row)
-                _, e, supported = self._validate_evidence(meta.get("premises"), namespace, content=source, certainty=meta.get("certainty", "unspecified"), seen=seen | {(kind, rid)}, budget=budget, retirement=retirement)
+                _, e, supported = self._validate_evidence(meta.get("premises"), namespace, content=source, certainty=meta.get("certainty", "unspecified"), seen=seen | {(kind, rid)}, budget=budget, retirement=retirement, disputes=disputes)
                 proof = (supported and not e and not meta.get("review_required", True)
                          and _key(content) == _key(source) and certainty == meta.get("certainty"))
             # A proposal, turn or generated representation is auditable context,
             # never proof merely because its metadata labels it explicit.
             valid.append(ref)
             supports.append(proof)
-        return valid, errors, bool(valid) and not errors and all(supports)
+        return valid, errors, bool(valid) and not errors and _key(content) not in statements and all(supports)
 
     def add_conclusion(self, content, namespace="default", session_id="", peer_id="", scope="workspace", confidence=0.7,
                        metadata=None, *, certainty="", premises=None, support_summary="", caveats="", supersedes="",
@@ -294,10 +314,12 @@ class ReasoningMixin:
         # Only explicit identity slots, not a general semantic classifier.
         slot = re.fullmatch(r"The user's (.+?) is (.+?)[.!]?", str(content), re.I)
         if slot:
+            speaker = self._claim_author(row)
             for other in self._reason_rows("conclusions", namespace):
                 match = re.fullmatch(r"The user's (.+?) is (.+?)[.!]?", other["content"], re.I)
                 if (other["id"] != row["id"] and other["status"] == "active" and match
-                        and _key(match[1]) == _key(slot[1]) and _key(match[2]) != _key(slot[2])):
+                        and _key(match[1]) == _key(slot[1]) and _key(match[2]) != _key(slot[2])
+                        and (not speaker or self._claim_author(other) in (None, speaker))):
                     self._mark_conflict(other["id"], row["id"], namespace)
         self._invalidate_representations(namespace)
         stored = self._reason_row("conclusion", row["id"], namespace)
@@ -317,8 +339,12 @@ class ReasoningMixin:
         # Do not retain stale text in a card after forgetting a premise. Cards
         # are disposable indexes, not original evidence. Rebuild is explicit.
         with self._lock, self._connect() as conn:
-            conn.execute("UPDATE representations SET content='Derived context invalidated; rebuild required.', source_count=0, metadata=? WHERE namespace=?",
-                         (json.dumps({"source": "reasoning", "invalidated": True}), namespace))
+            self._invalidate_cards_locked(conn, namespace)
+
+    @staticmethod
+    def _invalidate_cards_locked(conn, namespace):
+        conn.execute("UPDATE representations SET content='Derived context invalidated; rebuild required.', source_count=0, metadata=? WHERE namespace=?",
+                     (json.dumps({"source": "reasoning", "invalidated": True}), namespace))
 
     def update_conclusion_status(self, conclusion_id, status="archived"):
         with self._lock, self._connect() as conn:
@@ -334,11 +360,48 @@ class ReasoningMixin:
         old = self.get_memory(memory_id)
         if old:
             self._reason_namespace(old["namespace"])
-        result = super().update_memory(memory_id, content=content, status=status, confidence=confidence,
-                                       importance=importance, memory_type=memory_type)
-        if old:
-            self._invalidate_representations(old["namespace"])
-        return result
+        return super().update_memory(memory_id, content=content, status=status, confidence=confidence,
+                                     importance=importance, memory_type=memory_type)
+
+    def _memory_updated_locked(self, conn, old, content):
+        namespace, mid = old["namespace"], old["id"]
+        self._invalidate_cards_locked(conn, namespace)
+        if content is None or content == old["content"]:
+            return
+        prior = _meta(old)
+        proposal = prior.get("proposal_id") if old.get("source") == "review_queue" else None
+        # Approval and attribution apply to the original wording only. Keep
+        # storage guard and lifecycle restrictions, not the old evidence.
+        meta = dict(prior)
+        for key in ("proposal_id", "manual_review", "owner_attested", "author_attested", "verified",
+                    "confirmation_verified", "attribution", "certainty", "reasoning_type", "support_summary",
+                    "caveats", "extraction_method", "evidence", "message_id", "conclusion_id"):
+            meta.pop(key, None)
+        meta.update(pending_review=True, review_required=True, confirmation_status="unverified",
+                    provenance={"origin": "correction", "verified_user": False}, premises=[],
+                    evidence_integrity={"valid": False, "supported": False, "errors": ["missing_evidence"]})
+        conn.execute("UPDATE memories SET metadata=? WHERE id=? AND namespace=?", (json.dumps(meta), mid, namespace))
+        # Approved sibling claims cite the original message, not the memory.
+        # Keep their message links as tombstones to prevent re-extraction.
+        rows = conn.execute("""SELECT id, content, metadata FROM conclusions WHERE namespace=? AND status='active'
+                               AND (instr(metadata, ?) OR (content=? AND ? IS NOT NULL))""",
+                            (namespace, mid, old["content"], proposal if isinstance(proposal, str) else None)).fetchall()
+        for row in rows:
+            claim = _meta(dict(row))
+            refs = _legacy()._normalize_premises(claim.get("premises"))
+            direct = [p for p in refs if p["type"] == "memory" and p["id"] == mid]
+            sibling = proposal and claim.get("proposal_id") == proposal and row["content"] == old["content"]
+            if not direct and not sibling:
+                continue
+            # A historical quote cannot be validated against the new wording.
+            if direct:
+                claim["premises"] = [p for p in refs if p not in direct]
+                claim["corrected_memory_id"] = mid
+            claim.update(review_required=True, recall_blocked=True, confirmation_status="unverified",
+                         evidence_integrity={"valid": False, "supported": False, "errors": ["source_corrected"]})
+            conn.execute("UPDATE conclusions SET status='archived', metadata=?, updated_at=? WHERE id=? AND namespace=?",
+                         (json.dumps(claim), _legacy()._now(), row["id"], namespace))
+            conn.execute("DELETE FROM conclusions_fts WHERE id=?", (row["id"],))
 
     def _assess_conclusion(self, row):
         row = dict(row)
@@ -393,8 +456,11 @@ class ReasoningMixin:
             rows = super().search_memories(query, namespace, limit, False, update_usage)
         result = []
         _, retired_text, overflow = self._retired_evidence(namespace)
+        disputed, statements = self._disputed_sources(namespace)
         for row in rows:
             meta = _meta(row)
+            if not include_archived and (row["id"] in disputed or _key(row["content"]) in statements):
+                continue
             if not include_archived and (overflow or _key(row["content"]) in retired_text):
                 continue
             candidate = {**row, "status": "active"} if include_archived and row.get("status") == "archived" else row
@@ -404,24 +470,25 @@ class ReasoningMixin:
                 _, errors, proof = self._validate_evidence(meta["premises"], row["namespace"], content=row["content"], certainty=meta.get("certainty", "explicit"))
                 if errors or not proof:
                     continue
-            elif not meta.get("manual_review") and (meta.get("proposal_id") or row.get("source") in {"review_queue", "triage_review_queue", "dream_cycle"}):
+            elif not (meta.get("manual_review") or meta.get("pending_review")) and (meta.get("proposal_id") or row.get("source") in {"review_queue", "triage_review_queue", "dream_cycle"}):
                 continue
+            policy = getattr(self, "_access_policy", None)
+            if policy and not policy.admin and namespace in policy.read_only_namespaces and _legacy()._memory_warning(row):
+                continue  # Shared fact-only views strip metadata, including warnings.
             result.append(row)
         return result
 
     def search_messages(self, query, namespace="default", limit=8):
         namespace = self._reason_namespace(namespace)
         rows = super().search_messages(query, namespace, limit)
-        retired, texts, overflow = self._retired_evidence(namespace)
-        return [r for r in rows if not overflow and ("message", r["id"]) not in retired
-                and _key(r["content"]) not in texts and self._eligible(r, "message")]
+        retired, _, _ = self._retired_evidence(namespace)
+        return [r for r in rows if not retired.blocked("message", r) and self._eligible(r, "message")]
 
     def search_turns(self, query, namespace="default", limit=6):
         namespace = self._reason_namespace(namespace)
         rows = super().search_turns(query, namespace, limit)
-        retired, texts, overflow = self._retired_evidence(namespace)
-        return [r for r in rows if not overflow and ("turn", r["id"]) not in retired
-                and _key(r.get("user_content")) not in texts and self._eligible(r, "turn")]
+        retired, _, _ = self._retired_evidence(namespace)
+        return [r for r in rows if not retired.blocked("turn", r) and self._eligible(r, "turn")]
 
     def reason_context(self, query, namespace="default", limit=8):
         legacy = _legacy()
@@ -434,16 +501,11 @@ class ReasoningMixin:
         memories = self.search_memories(query, namespace, limit, update_usage=False)
         messages = self.search_messages(query, namespace, min(5, limit))
         turns = self.search_turns(query, namespace, min(5, limit))
-        retired, texts, overflow = self._retired_evidence(namespace)
-        messages = [m for m in messages if not overflow and ("message", m["id"]) not in retired and _key(m["content"]) not in texts and self._eligible(m, "message")]
-        turns = [t for t in turns if not overflow and ("turn", t["id"]) not in retired and _key(t.get("user_content")) not in texts and self._eligible(t, "turn")]
         known = [r["content"] for r in ranked if not r["review_required"] and r["certainty"] in {"explicit", "deductive"}]
-        known.extend(m["content"] for m in memories if not _meta(m).get("imported") and not _meta(m).get("review_required")
-                     and _meta(m).get("provenance", {}).get("origin") != "imported"
-                     and m.get("source") != "imported")
+        known.extend(m["content"] for m in memories if not legacy._memory_warning(m))
         caveats = [("Review required: " if r["review_required"] else "") + r["caveats"] for r in ranked][:limit]
-        if overflow:
-            caveats.insert(0, "Retirement safety window exceeded; derived recall paused; original data retained.")
+        if self._retired_evidence(namespace)[2]:
+            caveats.insert(0, 'Retirement index incomplete; recall paused until repair.')
         return {"namespace": namespace, "query": query, "read_only": True, "ranked_context": ranked,
                 "what_we_know": known[:limit], "why": [r["support_summary"] for r in ranked if not r["review_required"]][:limit],
                 "caveats": caveats[:limit],
@@ -456,23 +518,54 @@ class ReasoningMixin:
                 "conclusions": self.search_conclusions(query, namespace, limit),
                 "messages": context["messages"], "turns": context["turns"]}
 
+    def _claim_author(self, row):
+        """Resolve a single authenticated speaker, not a caller-provided label."""
+        speaker = None
+        for ref in _legacy()._normalize_premises(_meta(row).get("premises", [])):
+            if ref["type"] != "message":
+                return None
+            source = self._reason_row("message", ref["id"], row["namespace"])
+            if not source or not _verified(source):
+                return None
+            author = _meta(source)["provenance"]["author_id"]
+            if speaker and speaker != author:
+                return None
+            speaker = author
+        return speaker
+
+    def _claim_exists(self, namespace, content, speaker):
+        # Keep the exact lookup beyond the recent normalization window.
+        # Unknown attribution remains conservative, including imported claims.
+        with self.atomic(), self._connect() as conn:
+            candidates = conn.execute("SELECT namespace, metadata FROM conclusions WHERE namespace=? AND lower(content)=lower(?)",
+                                      (namespace, content))
+            for candidate in candidates:
+                if self._claim_author(dict(candidate)) in (None, speaker):
+                    return True
+        return False
+
     def extract_conclusions(self, namespace="default", session_id="", peer_id="", limit=24, dry_run=False):
         namespace = self._reason_namespace(namespace)
         with self._reasoning_lease(namespace):
-            rows = self._reason_rows("messages", namespace, _bound(limit))
-            rows = [r for r in rows if (not session_id or r.get("session_id") == session_id) and (not peer_id or r.get("peer_id") == peer_id)]
+            if session_id:
+                session_id = self._resolve_session_reference(session_id, namespace)
+            rows = self._reason_rows("messages", namespace, _bound(limit), session_id=session_id, peer_id=peer_id)
             retired, texts, overflow = self._retired_evidence(namespace)
-            existing = {_key(r["content"]) for r in self._reason_rows("conclusions", namespace)}
+            existing = {}
+            for claim in self._reason_rows("conclusions", namespace):
+                existing.setdefault(_key(claim["content"]), []).append(claim)
             proposals, created, seen = [], [], set()
             skipped = 0
             for row in reversed(rows):
-                if overflow or ("message", row["id"]) in retired or not self._eligible(row, "message"):
+                if retired.blocked("message", row) or not self._eligible(row, "message"):
                     continue
                 for proposal in _extract(row):
-                    key = _key(proposal["content"])
-                    with self._lock, self._connect() as conn:
-                        duplicate = conn.execute("SELECT 1 FROM conclusions WHERE namespace=? AND lower(content)=lower(?) LIMIT 1", (namespace, proposal["content"])).fetchone()
-                    if duplicate or key in existing or key in texts or key in seen:
+                    text = _key(proposal["content"])
+                    speaker = _meta(row)["provenance"]["author_id"]
+                    key = (speaker, text)
+                    if (text in texts or key in seen
+                            or any(self._claim_author(r) in (None, speaker) for r in existing.get(text, ()))
+                            or self._claim_exists(namespace, proposal["content"], speaker)):
                         skipped += 1
                         continue
                     seen.add(key)
@@ -515,32 +608,32 @@ class ReasoningMixin:
             # Dream uses the same conservative extractor; no generalization from
             # repeated agent text. Every result still cites its source message.
             result = self.extract_conclusions(namespace, peer_id=peer_id, limit=limit)
-            rows = self._reason_rows("messages", namespace, _bound(limit))
+            rows = self._reason_rows("messages", namespace, _bound(limit), peer_id=peer_id)
             retired, texts, overflow = self._retired_evidence(namespace)
             groups = {}
             for row in reversed(rows):
-                if (overflow or (peer_id and row.get("peer_id") != peer_id)
-                        or ("message", row["id"]) in retired or _key(row["content"]) in texts
+                if (overflow or retired.blocked("message", row)
                         or not self._eligible(row, "message") or not _extract(row)):
                     continue
-                identity = (_meta(row)["provenance"]["author_id"], row.get("session_id") or "")
+                identity = (_meta(row)["provenance"]["author_id"], row.get("session_id") or "", row.get("peer_id") or "")
                 groups.setdefault(identity, []).append(row)
-            cluster = next((g for g in reversed(list(groups.values())) if len(g) >= 2), [])
             created = list(result["conclusions"])
-            if cluster:
+            dreamed = 0
+            for (speaker, session, peer), cluster in groups.items():
+                if len(cluster) < 2:
+                    continue
+                dreamed += len(cluster)
                 pattern = _legacy()._dream_conclusion_text(cluster)
-                with self._lock, self._connect() as conn:
-                    duplicate = conn.execute("SELECT 1 FROM conclusions WHERE namespace=? AND content=? LIMIT 1", (namespace, pattern)).fetchone()
-                if not duplicate and _key(pattern) not in texts:
-                    created.append(self.add_conclusion(pattern, namespace, session_id=cluster[-1].get("session_id") or "", peer_id=peer_id,
-                        scope="peer" if peer_id else "workspace", certainty="inductive", confidence=.62,
+                if _key(pattern) not in texts and not self._claim_exists(namespace, pattern, speaker):
+                    created.append(self.add_conclusion(pattern, namespace, session_id=session, peer_id=peer,
+                        scope="peer" if peer else "workspace", certainty="inductive", confidence=.62,
                         premises=[{"type": "message", "id": r["id"], "quote": r["content"][:180]} for r in cluster[-10:]],
                         extraction_method="dream_cycle", review_required=True,
                         support_summary="Local recurring-message pattern; not an independently established fact.",
                         caveats="Inductive summary of authenticated source statements; requires human review.", metadata={"source": "dream_cycle"}))
             card = self.build_representation(namespace, peer_id, "dream_context" if peer_id else "workspace_dream", 16)
             return {"namespace": namespace, "peer_id": peer_id, "inspected_messages": result["inspected_messages"],
-                    "dreamed_messages": len(cluster), "created_conclusions": len(created),
+                    "dreamed_messages": dreamed, "created_conclusions": len(created),
                     "conclusions": created, "representation": card}
 
     def cleanup_noise(self, namespace="default"):

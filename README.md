@@ -104,8 +104,10 @@ These tools assemble evidence for your assistant rather than generate a separate
 model-reasoned answer. Semantic retrieval and broader model-assisted inference are
 future priorities, not current capabilities. The [reasoning guide](docs/reasoning.md)
 explains implemented patterns and limits; the
-[capability audit](docs/intelligence-capability-audit.md) records negative probes
-and acceptance criteria for advanced intelligence.
+[capability audit](docs/intelligence-capability-audit.md) preserves historical results.
+The 1.1.1 source requires all nine synthetic probes to pass, including distinct
+speakers, event replay, duplicate cleanup and linked forgetting. These checks
+do not measure general recall accuracy or establish parity with another system.
 
 ## Memory Consolidation and Dreaming
 

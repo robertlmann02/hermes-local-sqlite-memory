@@ -1,5 +1,6 @@
 """Hardened Hermes lifecycle adapter preserving the public provider API."""
 import copy
+import hashlib
 import json
 import logging
 from pathlib import Path
@@ -9,6 +10,25 @@ from .permissions import AccessPolicy, AuthorizedStore
 from .security import memory_guard, trusted_runtime_author, redact_public
 
 logger = logging.getLogger(__name__)
+
+
+def _sync_event_key(messages, user, assistant, author, session):
+    """Only identify the current transcript event, never an earlier match."""
+    if not isinstance(messages, (list, tuple)):
+        return None
+    role, text = ("user", user) if user else ("assistant", assistant)
+    for item in reversed(messages):
+        if not isinstance(item, dict) or item.get("role") != role:
+            continue
+        if str(item.get("content") or "").strip() != text:
+            return None
+        for field in ("id", "message_id", "event_id"):
+            event = item.get(field)
+            if type(event) in (str, int) and str(event).strip():
+                identity = [session, role, str(author.get("id") or ""), bool(author.get("is_bot")), event]
+                return hashlib.sha256(json.dumps(identity).encode()).hexdigest()
+        break
+    return None
 
 
 class LocalSQLiteMemoryProvider(legacy.LocalSQLiteMemoryProvider):
@@ -84,7 +104,12 @@ class LocalSQLiteMemoryProvider(legacy.LocalSQLiteMemoryProvider):
             # Explicit invalid namespaces fail; missing resolves to the immutable grant.
             if "namespace" in args and args["namespace"] is None:
                 raise ValueError("invalid namespace")
-            args["namespace"] = self._access_policy.resolve(args["namespace"] if "namespace" in args else None)
+            if tool_name == "mann_memory_portability" and args.get("full") is True:
+                self._access_policy.require_admin()
+                if "namespace" in args or args.get("action") not in {"backup_sqlite", "restore_sqlite", "export_backup"}:
+                    raise ValueError("invalid full operation")
+            else:
+                args["namespace"] = self._access_policy.resolve(args.get("namespace"))
             result = super().handle_tool_call(tool_name, args)
             parsed = json.loads(result)
             if not parsed.get("success"):
@@ -109,25 +134,76 @@ class LocalSQLiteMemoryProvider(legacy.LocalSQLiteMemoryProvider):
         if not self._store or not self._sync_turns:
             return
         try:
-            sid = self._store.upsert_session(session_id or self._session_id, self._namespace)["id"]
-            with trusted_runtime_author(turn_author):
-                self._store.add_turn(user_content, assistant_content, self._namespace, sid, {"provider": self.name})
-                author = turn_author if isinstance(turn_author, dict) else {}
-                peer = self._store.upsert_peer(str(author.get("id") or "user"), self._namespace, role="bot" if author.get("is_bot") else "user")
-                assistant = self._store.upsert_peer(self._assistant_handle, self._namespace, role="assistant")
+            # Only trim here. The storage guard must inspect both complete
+            # inputs before the legacy storage layer truncates them.
+            user_content = str(user_content or "").strip()
+            assistant_content = str(assistant_content or "").strip()
+            if not user_content and not assistant_content:
+                return
+            author = turn_author if isinstance(turn_author, dict) else {}
+            session = session_id or self._session_id
+            key = _sync_event_key(messages, user_content, assistant_content, author, session)
+            meta = {"provider": self.name}
+            target = self._store._target
+            with target.atomic(), trusted_runtime_author(turn_author):
+                if key:
+                    # The writer lock spans both the lookup and all inserts.
+                    with target._connect() as conn:
+                        if conn.execute("SELECT 1 FROM turns WHERE namespace=? AND "
+                                        "CASE WHEN json_valid(metadata) THEN json_extract(metadata, '$.sync_event') END=? LIMIT 1",
+                                        (self._namespace, key)).fetchone():
+                            return
+                    meta["sync_event"] = key
+                sid = self._store.upsert_session(session, self._namespace)["id"]
+                turn = self._store.add_turn(user_content, assistant_content, self._namespace, sid, meta)
+                link = {"turn_id": turn["id"]}
                 if user_content:
-                    self._store.add_message(user_content, self._namespace, sid, peer["id"], "user")
+                    peer = self._store.upsert_peer(str(author.get("id") or "user"), self._namespace, role="bot" if author.get("is_bot") else "user")
+                    self._store.add_message(user_content, self._namespace, sid, peer["id"], "user", metadata=link)
                 if assistant_content:
-                    self._store.add_message(assistant_content, self._namespace, sid, assistant["id"], "assistant")
+                    assistant = self._store.upsert_peer(self._assistant_handle, self._namespace, role="assistant")
+                    self._store.add_message(assistant_content, self._namespace, sid, assistant["id"], "assistant", metadata=link)
         except Exception:
             logger.warning("Memory turn rejected by storage boundary")
 
+    def _mirror_ids(self, conn, target, text):
+        if not isinstance(text, str) or not text.strip():
+            return
+        kind = 'preference' if target == 'user' else 'fact'
+        for row in conn.execute("""SELECT id,metadata FROM memories WHERE namespace=?
+                AND memory_type=? AND source='builtin_memory' AND status='active' AND content=?""",
+                (self._namespace, kind, legacy._clean_text(text, 5000))):
+            meta = legacy._loads_json_dict(row['metadata'])
+            if meta.get('imported') or meta.get('provenance', {}).get('origin') in {'imported', 'correction'}:
+                continue
+            if 'mirror_digest' in meta:
+                if meta.get('mirror_target') != target or meta['mirror_digest'] != hashlib.sha256(text.encode()).hexdigest():
+                    continue
+            elif text != legacy._clean_text(text, 5000) or text.endswith('…'):
+                continue  # Never infer an exact legacy identity from a lossy copy.
+            yield row['id']
+
     def on_memory_write(self, action, target, content, metadata=None):
-        if self._store and action in {"add", "replace"}:
-            try:
-                self._store.add_memory(content, self._namespace, "preference" if target == "user" else "fact", source="builtin_memory", source_session=self._session_id, metadata=metadata)
-            except Exception:
-                logger.warning("Memory mirror rejected by storage boundary")
+        if not self._store or action not in {'add', 'replace', 'remove'} or target not in {'memory', 'user'}:
+            return
+        try:
+            meta = dict(metadata or {})
+            previous = meta.pop('previous_content', None)
+            meta.pop('old_text', None)
+            db = self._store._target
+            self._access_policy.require_write(self._namespace)
+            with db.atomic(), db._connect() as conn:
+                if action != 'add':
+                    for mid in list(self._mirror_ids(conn, target, previous)):
+                        conn.execute("UPDATE memories SET metadata=json_set(metadata,'$.mirror_retired',1) WHERE id=? AND namespace=?",
+                                     (mid, self._namespace))
+                        self._store.update_memory(mid, status='archived')
+                if action != 'remove' and content and not any(self._mirror_ids(conn, target, content)):
+                    meta.update(mirror_target=target, mirror_digest=hashlib.sha256(content.encode()).hexdigest())
+                    self._store.add_memory(content, self._namespace, 'preference' if target == 'user' else 'fact',
+                                           source='builtin_memory', source_session=self._session_id, metadata=meta)
+        except Exception:
+            logger.warning('Memory mirror rejected by storage boundary')
 
     def on_session_end(self, messages):
         if not self._store:
@@ -150,8 +226,9 @@ class LocalSQLiteMemoryProvider(legacy.LocalSQLiteMemoryProvider):
             last = legacy._parse_ts(state.get("last_auto_dream_at"))
             if last and datetime.now(timezone.utc).timestamp() - last < self._auto_dream_interval_seconds:
                 return
-            result = self._store.self_maintain(self._namespace, assistant_handle=self._assistant_handle, limit=self._auto_dream_limit)
-            self._store.record_auto_dream(self._namespace, result)
+            # self_maintain records counts under its lease. Do not overwrite
+            # that summary with a second, untracked copy of the evidence.
+            self._store.self_maintain(self._namespace, assistant_handle=self._assistant_handle, limit=self._auto_dream_limit)
         except Exception:
             logger.warning("Memory maintenance rejected by storage boundary")
 

@@ -33,7 +33,7 @@ except ModuleNotFoundError:  # Allow standalone tests/package imports outside He
 
 logger = logging.getLogger(__name__)
 
-__version__ = "1.1.0"
+__version__ = "1.1.1"
 
 # Namespaces are intentionally user-defined; values are sanitized by _safe_namespace.
 _ALLOWED_TYPES = {"fact", "preference", "decision", "project", "infrastructure", "handoff", "identity", "other"}
@@ -80,6 +80,17 @@ def _safe_certainty(certainty: Any) -> str:
 def _safe_extraction_method(method: Any) -> str:
     value = _clean_text(method or "unspecified", 64).lower().replace("-", "_")
     return value if value in _ALLOWED_EXTRACTION_METHODS else "unspecified"
+
+
+def _memory_warning(row: dict) -> str:
+    meta = _loads_json_dict(row.get("metadata"))
+    origin = meta.get("provenance", {})
+    if (meta.get("review_required") or meta.get("imported") or row.get("source") == "imported"
+            or not isinstance(origin, dict) or origin.get("origin") == "imported"
+            or meta.get("confirmation_status") == "unverified" or meta.get("pending_review")
+            or (meta.get("manual_review") and not meta.get("premises"))):
+        return " [unverified; review required]"
+    return ""
 
 
 def _normalize_premises(premises: Any) -> list[dict]:
@@ -921,7 +932,15 @@ class _Store:
         params.append(_now())
         params.append(memory_id)
         with self._lock, self._connect() as conn:
+            previous = conn.execute("SELECT * FROM memories WHERE id=?", (memory_id,)).fetchone()
+            if not previous or dict(previous) != current:
+                raise ValueError("memory changed during update; retry")
             conn.execute(f"UPDATE memories SET {', '.join(updates)} WHERE id = ?", params)
+            # The reasoning store must withdraw stale evidence and cards in
+            # the same transaction as the text and its search index.
+            on_update = getattr(self, "_memory_updated_locked", None)
+            if on_update:
+                on_update(conn, current, content)
             conn.execute("DELETE FROM memories_fts WHERE id = ?", (memory_id,))
             refreshed = conn.execute("SELECT * FROM memories WHERE id = ?", (memory_id,)).fetchone()
             if refreshed and refreshed["status"] == "active":
@@ -2051,7 +2070,8 @@ LOCAL_MEMORY_PORTABILITY_SCHEMA = {
             "path": {"type": "string", "description": "Input or output file path."},
             "namespace": {"type": "string", "description": "Optional namespace filter/override."},
             "include_archived": {"type": "boolean", "description": "Export archived/deleted rows too; default true."},
-            "dry_run": {"type": "boolean", "description": "For import_jsonl, preview duplicates/conflicts without writing; default true."},
+            "full": {"type": "boolean", "description": "Administrator only: all namespaces for backup_sqlite, export_backup or restore_sqlite. Incompatible with namespace."},
+            "dry_run": {"type": "boolean", "description": "Preview without writing. Defaults true for import_jsonl and full restore; false for scoped tool restore."},
             "overwrite": {"type": "boolean", "description": "For import_jsonl, replace existing rows with matching IDs; default false."},
         },
         "required": ["action"],
@@ -2158,7 +2178,7 @@ class LocalSQLiteMemoryProvider(MemoryProvider):
             return ""
         lines = ["Relevant Mann Memory memories:"]
         for m in memories[: self._context_limit]:
-            lines.append(f"- [{m['id']}; {m['memory_type']}; {m['namespace']}] {m['content']}")
+            lines.append(f"- [{m['id']}; {m['memory_type']}; {m['namespace']}]{_memory_warning(m)} {m['content']}")
         return "\n".join(lines)
 
     def sync_turn(
@@ -2302,7 +2322,7 @@ class LocalSQLiteMemoryProvider(MemoryProvider):
                 ns = args.get("namespace", self._namespace)
                 query = args.get("query", "")
                 memories = self._store.search_memories(query, namespace=ns, limit=int(args.get("limit", self._context_limit)))
-                context = "\n".join(f"- [{m['memory_type']}] {m['content']}" for m in memories)
+                context = "\n".join(f"- [{m['memory_type']}]{_memory_warning(m)} {m['content']}" for m in memories)
                 return _json_result(context=context, memories=memories)
             if tool_name == "mann_memory_review":
                 action = (args.get("action") or "list").lower()
@@ -2433,6 +2453,10 @@ class LocalSQLiteMemoryProvider(MemoryProvider):
             if tool_name == "mann_memory_portability":
                 action = (args.get("action") or "").lower()
                 ns = args.get("namespace", "")
+                full = args.get("full", False)
+                if type(full) is not bool or (full and "namespace" in args):
+                    return tool_error("invalid transfer scope")
+                scope = {"full": True} if full else {"namespace": ns}
                 path = args.get("path", "")
                 if action == "export_jsonl":
                     if not path:
@@ -2443,19 +2467,19 @@ class LocalSQLiteMemoryProvider(MemoryProvider):
                 if action == "backup_sqlite":
                     if not path:
                         return tool_error("path is required for backup_sqlite")
-                    return _json_result(backup=self._store.backup_sqlite(path))
+                    return _json_result(backup=self._store.backup_sqlite(path, **scope))
                 if action == "export_backup":
                     if not path:
                         return tool_error("path is required for export_backup")
                     return _json_result(export_backup=self._store.export_backup(
-                        path, namespace=ns, include_archived=args.get("include_archived", True)
+                        path, **scope, include_archived=args.get("include_archived", True)
                     ))
                 if action == "migrations":
                     return _json_result(schema_version=_SCHEMA_VERSION, migrations=self._store.schema_migrations())
                 if action == "restore_sqlite":
                     if not path:
                         return tool_error("path is required for restore_sqlite")
-                    return _json_result(restore=self._store.restore_sqlite(path))
+                    return _json_result(restore=self._store.restore_sqlite(path, **scope, dry_run=args.get("dry_run", full)))
                 if action == "import_jsonl":
                     if not path:
                         return tool_error("path is required for import_jsonl")

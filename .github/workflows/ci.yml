@@ -36,7 +36,7 @@ jobs:
           "$RUNNER_TEMP/installed-wheel/bin/python" -I - <<'PY'
           import importlib, importlib.metadata, importlib.resources, pkgutil
           import mann_memory
-          assert mann_memory.__version__ == importlib.metadata.version('hermes-mann-memory') == '1.1.0'
+          assert mann_memory.__version__ == importlib.metadata.version('hermes-mann-memory') == '1.1.1'
           assert not importlib.metadata.requires('hermes-mann-memory')
           for module in pkgutil.walk_packages(mann_memory.__path__, mann_memory.__name__ + '.'):
               importlib.import_module(module.name)

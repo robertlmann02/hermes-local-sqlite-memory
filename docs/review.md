@@ -26,9 +26,17 @@ at least 0.65, and no review-required flag; labels alone are insufficient.
 Inductive and abductive claims remain review-required rather than being treated
 as verified user facts.
 
-Manual approval also requires eligible verified supporting evidence and explicit
-or deductive certainty. Approval can fail even when an operator has permission
-to inspect the proposal; inspection authority does not establish evidence.
+Manual acceptance can retain a safe statement without proof. It remains marked
+for review and stays out of known facts. Automatic context labels unverified items;
+shared fact-only views exclude them. Invalid or retired evidence cannot be
+approved. A conflict also withholds the underlying memories from ordinary recall.
+
+Changing the text of a memory does not transfer its proof. The new wording stays
+searchable as pending review. Check `metadata.pending_review` and collect fresh
+support. Dependent claims and cached summaries are withdrawn. Native Hermes
+replace/remove notifications need the committed `previous_content` in the same
+namespace and target. A partial `old_text` or an ambiguous truncated legacy copy
+is not enough to retire a record. Inspect unmatched older copies by ID.
 
 Cleanup hygiene is narrower: it rejects obvious duplicate/noisy proposals and
 archives duplicate active memories. It does not auto-approve proposals or
