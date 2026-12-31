@@ -6,36 +6,37 @@ import logging
 from pathlib import Path
 
 from . import _legacy as legacy
+from .lifecycle import transcript_matches, seen_receipt, native_entry
 from .permissions import AccessPolicy, AuthorizedStore
 from .security import memory_guard, trusted_runtime_author, redact_public
 
 logger = logging.getLogger(__name__)
 
 
-def _sync_event_key(messages, user, assistant, author, session, platform=""):
+def _sync_event_keys(messages, user, assistant, author, session, platform=""):
     """Only identify the current transcript event, never an earlier match."""
     if not isinstance(messages, (list, tuple)):
-        return None
+        return None, None
     role, text = ("user", user) if user else ("assistant", assistant)
     for item in reversed(messages):
         if not isinstance(item, dict) or item.get("role") != role:
             continue
-        if str(item.get("content") or "").strip() != text:
-            return None
+        if not transcript_matches(item.get("content"), text):
+            return None, None
         # Restaging a gateway delivery can mint a fresh transcript UID.
         for field in ("platform_message_id", "message_uid", "id", "message_id", "event_id"):
             event = item.get(field)
             if type(event) in (str, int) and str(event).strip():
                 identity = [session, role, str(author.get("id") or ""), bool(author.get("is_bot")), event]
-                # Preserve legacy keys when no platform is supplied. Namespace
-                # is checked separately in the locked lookup below.
+                old_key = None
                 if field in ("platform_message_id", "message_uid"):
                     identity.extend([platform, field])
                 elif platform:
+                    old_key = hashlib.sha256(json.dumps(identity).encode()).hexdigest()
                     identity.append(platform)
-                return hashlib.sha256(json.dumps(identity).encode()).hexdigest()
+                return hashlib.sha256(json.dumps(identity).encode()).hexdigest(), old_key
         break
-    return None
+    return None, None
 
 
 def _restored_mirror(row):
@@ -44,7 +45,8 @@ def _restored_mirror(row):
         return False
     meta = legacy._loads_json_dict(row.get("metadata"))
     provenance = meta.get("provenance", {})
-    return bool(meta.get("imported")) or not isinstance(provenance, dict) or provenance.get("origin") == "imported"
+    return (bool(meta.get("imported") or meta.get("mirror_pending"))
+            or not isinstance(provenance, dict) or provenance.get("origin") == "imported")
 
 
 class LocalSQLiteMemoryProvider(legacy.LocalSQLiteMemoryProvider):
@@ -146,17 +148,17 @@ class LocalSQLiteMemoryProvider(legacy.LocalSQLiteMemoryProvider):
     def prefetch(self, query, *, session_id=""):
         if not self._store:
             return ""
-        rows = self._store.search_memories(query, namespace=self._namespace, limit=self._context_limit)
+        rows = self._store.search_context_memories(query, namespace=self._namespace, limit=self._context_limit)
         # A restored mirror must not crowd out its new local counterpart at
         # small prompt budgets. Expand only within the normal search cap.
         if len(rows) == self._context_limit and any(_restored_mirror(row) for row in rows):
-            rows = self._store.search_memories(query, namespace=self._namespace, limit=25, update_usage=False)
+            rows = self._store.search_context_memories(query, namespace=self._namespace, limit=25)
         lines = []
         for row in rows:
             if _restored_mirror(row):
                 continue
             lines.append(f"- [{row['id']}; {row['memory_type']}; {row['namespace']}]"
-                         f"{legacy._memory_warning(row)} {row['content']}")
+                         f"{legacy._memory_warning(row)} {legacy._context_content(row)}")
             if len(lines) == self._context_limit:
                 break
         return self._untrusted("Relevant Mann Memory memories:\n" + "\n".join(lines)) if lines else ""
@@ -173,18 +175,19 @@ class LocalSQLiteMemoryProvider(legacy.LocalSQLiteMemoryProvider):
                 return
             author = turn_author if isinstance(turn_author, dict) else {}
             session = session_id or self._session_id
-            key = _sync_event_key(messages, user_content, assistant_content, author, session, self._platform)
+            key, old_key = _sync_event_keys(messages, user_content, assistant_content, author, session, self._platform)
             meta = {"provider": self.name}
             target = self._store._target
-            with target.atomic(), trusted_runtime_author(turn_author):
+            self._access_policy.require_write(self._namespace)
+            with target.atomic(), trusted_runtime_author(turn_author) as provenance:
                 if key:
                     # The writer lock spans both the lookup and all inserts.
                     with target._connect() as conn:
-                        if conn.execute("SELECT 1 FROM turns WHERE namespace=? AND "
-                                        "CASE WHEN json_valid(metadata) THEN json_extract(metadata, '$.sync_event') END=? LIMIT 1",
-                                        (self._namespace, key)).fetchone():
+                        sid = target._resolve_session_reference(session, self._namespace)
+                        if seen_receipt(conn, self._namespace, sid, key, old_key, provenance,
+                                        user_content, assistant_content):
                             return
-                    meta["sync_event"] = key
+                    meta.update(sync_event=key, sync_version=2)
                 sid = self._store.upsert_session(session, self._namespace)["id"]
                 turn = self._store.add_turn(user_content, assistant_content, self._namespace, sid, meta)
                 link = {"turn_id": turn["id"]}
@@ -197,23 +200,34 @@ class LocalSQLiteMemoryProvider(legacy.LocalSQLiteMemoryProvider):
         except Exception:
             logger.warning("Memory turn rejected by storage boundary")
 
-    def _mirror_ids(self, conn, target, text):
+    def _mirror_ids(self, conn, target, text, *, retiring=False):
         if not isinstance(text, str) or not text.strip():
             return
-        text = text.strip()
+        text = native_entry(text)
+        # Earlier releases hashed raw line endings. Do not guess padding or
+        # infer identity from the lossy, whitespace-folded search copy.
+        digests = {hashlib.sha256(text.replace('\n', sep).encode()).hexdigest()
+                   for sep in ('\n', '\r', '\r\n')}
         kind = 'preference' if target == 'user' else 'fact'
         for row in conn.execute("""SELECT id,metadata FROM memories WHERE namespace=?
                 AND memory_type=? AND source='builtin_memory' AND status='active' AND content=?""",
-                (self._namespace, kind, legacy._clean_text(text, 5000))):
+                (self._namespace, kind, legacy._clean_text(text, 5000))).fetchall():
             meta = legacy._loads_json_dict(row['metadata'])
-            if meta.get('imported') or meta.get('provenance', {}).get('origin') in {'imported', 'correction'}:
+            provenance = meta.get('provenance')
+            if (meta.get('imported') or not isinstance(provenance, dict)
+                    or provenance.get('origin') != 'unverified'
+                    or meta.get('mirror_target', target) != target):
                 continue
-            if 'mirror_digest' in meta:
-                if meta.get('mirror_target') != target or meta['mirror_digest'] != hashlib.sha256(text.encode()).hexdigest():
-                    continue
-            elif text != legacy._clean_text(text, 5000) or text.endswith('…'):
-                continue  # Never infer an exact legacy identity from a lossy copy.
-            yield row['id']
+            digest = meta.get('mirror_digest')
+            if meta.get('mirror_target') == target and isinstance(digest, str) and digest in digests:
+                if retiring or not meta.get('mirror_pending'):
+                    yield row['id']
+            elif retiring and 'mirror_version' not in meta:
+                # A legacy raw digest cannot prove whether the difference was
+                # stripped padding or significant interior spacing. Keep the
+                # row inspectable, but withhold it from automatic injection.
+                conn.execute("""UPDATE memories SET metadata=json_set(metadata,'$.mirror_pending',1)
+                                WHERE namespace=? AND id=?""", (self._namespace, row['id']))
 
     def on_memory_write(self, action, target, content, metadata=None):
         if not self._store or action not in {'add', 'replace', 'remove'} or target not in {'memory', 'user'}:
@@ -224,17 +238,18 @@ class LocalSQLiteMemoryProvider(legacy.LocalSQLiteMemoryProvider):
             meta.pop('old_text', None)
             # Hermes trims whole entries. Hash before lossy storage cleanup so
             # distinct internal spacing cannot authorize an unrelated removal.
-            content = (content or '').strip()
+            content = native_entry(content or '')
             db = self._store._target
             self._access_policy.require_write(self._namespace)
             with db.atomic(), db._connect() as conn:
                 if action != 'add':
-                    for mid in list(self._mirror_ids(conn, target, previous)):
+                    for mid in list(self._mirror_ids(conn, target, previous, retiring=True)):
                         conn.execute("UPDATE memories SET metadata=json_set(metadata,'$.mirror_retired',1) WHERE id=? AND namespace=?",
                                      (mid, self._namespace))
                         self._store.update_memory(mid, status='archived')
                 if action != 'remove' and content and not any(self._mirror_ids(conn, target, content)):
-                    meta.update(mirror_target=target, mirror_digest=hashlib.sha256(content.encode()).hexdigest())
+                    meta.update(mirror_version=2, mirror_target=target,
+                                mirror_digest=hashlib.sha256(content.encode()).hexdigest())
                     self._store.add_memory(content, self._namespace, 'preference' if target == 'user' else 'fact',
                                            source='builtin_memory', source_session=self._session_id, metadata=meta)
         except Exception:

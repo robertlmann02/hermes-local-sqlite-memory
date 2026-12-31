@@ -26,14 +26,22 @@ except ModuleNotFoundError:  # Allow standalone tests/package imports outside He
         pass
 
 try:
-    from tools.registry import tool_error
+    from tools.registry import tool_error as _native_error
 except ModuleNotFoundError:  # Allow standalone tests/package imports outside Hermes.
-    def tool_error(message: str, **kwargs) -> str:  # type: ignore[no-redef]
-        return json.dumps({"success": False, "error": message, **kwargs}, ensure_ascii=False)
+    _native_error = None
+
+
+def tool_error(message: str, **kwargs) -> str:
+    # Preserve Hermes' error bounding and our standalone response contract.
+    kwargs['success'] = False
+    if _native_error is not None:
+        return _native_error(message, **kwargs)
+    return json.dumps({'error': message, **kwargs}, ensure_ascii=False)
+
 
 logger = logging.getLogger(__name__)
 
-__version__ = "1.1.2"
+__version__ = "1.1.3"
 
 # Namespaces are intentionally user-defined; values are sanitized by _safe_namespace.
 _ALLOWED_TYPES = {"fact", "preference", "decision", "project", "infrastructure", "handoff", "identity", "other"}
@@ -91,6 +99,15 @@ def _memory_warning(row: dict) -> str:
             or (meta.get("manual_review") and not meta.get("premises"))):
         return " [unverified; review required]"
     return ""
+
+
+def _context_content(row: dict) -> str:
+    # Only use the transient attribution computed during authorized recall,
+    # never a stored metadata label or the caller's current session identity.
+    authors = row.get('attribution', {}).get('author_ids', [])
+    if not authors:
+        return row['content']
+    return f"[Speaker: {', '.join(json.dumps(a) for a in authors)}] {row['content']}"
 
 
 def _normalize_premises(premises: Any) -> list[dict]:
@@ -949,6 +966,9 @@ class _Store:
                     (refreshed["id"], refreshed["namespace"], refreshed["memory_type"], refreshed["content"], refreshed["source"] or ""),
                 )
         return self.get_memory(memory_id) or {}
+
+    def search_context_memories(self, query, namespace=_DEFAULT_NAMESPACE, limit=8):
+        return self.search_memories(query, namespace, limit, update_usage=False)
 
     def search_memories(self, query: str, namespace: str = _DEFAULT_NAMESPACE, limit: int = 8,
                         include_archived: bool = False, update_usage: bool = True) -> List[dict]:
@@ -2173,12 +2193,12 @@ class LocalSQLiteMemoryProvider(MemoryProvider):
     def prefetch(self, query: str, *, session_id: str = "") -> str:
         if not self._store:
             return ""
-        memories = self._store.search_memories(query, namespace=self._namespace, limit=self._context_limit)
+        memories = self._store.search_context_memories(query, namespace=self._namespace, limit=self._context_limit)
         if not memories:
             return ""
         lines = ["Relevant Mann Memory memories:"]
         for m in memories[: self._context_limit]:
-            lines.append(f"- [{m['id']}; {m['memory_type']}; {m['namespace']}]{_memory_warning(m)} {m['content']}")
+            lines.append(f"- [{m['id']}; {m['memory_type']}; {m['namespace']}]{_memory_warning(m)} {_context_content(m)}")
         return "\n".join(lines)
 
     def sync_turn(
@@ -2321,8 +2341,8 @@ class LocalSQLiteMemoryProvider(MemoryProvider):
             if tool_name == "mann_memory_context":
                 ns = args.get("namespace", self._namespace)
                 query = args.get("query", "")
-                memories = self._store.search_memories(query, namespace=ns, limit=int(args.get("limit", self._context_limit)))
-                context = "\n".join(f"- [{m['memory_type']}]{_memory_warning(m)} {m['content']}" for m in memories)
+                memories = self._store.search_context_memories(query, namespace=ns, limit=int(args.get("limit", self._context_limit)))
+                context = "\n".join(f"- [{m['memory_type']}]{_memory_warning(m)} {_context_content(m)}" for m in memories)
                 return _json_result(context=context, memories=memories)
             if tool_name == "mann_memory_review":
                 action = (args.get("action") or "list").lower()

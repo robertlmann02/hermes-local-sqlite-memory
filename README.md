@@ -105,14 +105,20 @@ model-reasoned answer. Semantic retrieval and broader model-assisted inference a
 future priorities, not current capabilities. The [reasoning guide](docs/reasoning.md)
 explains implemented patterns and limits; the
 [capability audit](docs/intelligence-capability-audit.md) preserves historical results.
-In Mann Memory 1.1.2, a shared summary can distinguish two speakers who give
+In Mann Memory 1.1.3, a shared summary can distinguish two speakers who give
 the same answer. If one later reports a different hometown, the other person's
 independent evidence still counts. Corrections remain searchable with a review
 warning, not as verified facts. An explicit forgetting decision takes priority.
 
-The 1.1.2 source requires all nine synthetic probes to pass, including distinct
+The 1.1.3 source requires all nine synthetic probes to pass, including distinct
 speakers, event replay, duplicate cleanup and linked forgetting. These checks
 do not measure general recall accuracy or establish parity with another system.
+
+### Replay and speaker identity
+
+For reliable replay protection, preserve `platform_message_id` or `message_uid` when delivering a transcript again. Supported text blocks, images with text and voice transcripts are compared with the persisted user text. Matching text alone is not an event ID. Keep namespace, platform, session and authenticated speaker stable. Older receipts are reconciled only when the match is unambiguous.
+
+Automatic context groups supported personal facts by speaker rather than treating everyone in a workspace as one person. Ambiguous personal claims may be omitted. Read-only sharing is for eligible facts, not access to private conversations or a directory of participants. Before upgrading, review [legacy recovery](docs/legacy-recovery.md) and rehearse a [backup and restore](docs/backup-and-recovery.md) in a disposable profile.
 
 ## Memory Consolidation and Dreaming
 

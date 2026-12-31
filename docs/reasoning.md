@@ -6,13 +6,26 @@ An evidence link makes a claim inspectable; it does not make the claim true.
 ## Conversation identity and retirement
 
 Synchronization commits the turn, nonblank messages and search rows together.
-Replay detection needs a matching current transcript entry with a stable `id`,
-`message_id` or `event_id`. The key includes session and speaker within the
-namespace. Without an ID, identical words can represent separate events.
+Replay detection matches the current transcript entry. It prefers a stable
+`platform_message_id`, then `message_uid`, then `id`, `message_id` or `event_id`.
+The key includes the platform, session and speaker within the namespace.
+Without an ID, identical words can represent separate events. Version 1.1.1
+did not record the platform in the fallback key. A unique local receipt with
+matching provenance and content can bind to the first matching platform on
+replay. The original platform cannot be reconstructed from that receipt alone.
+Keep session IDs distinct when migrating multiple platforms.
 Extraction filters the session and participant before taking the recent window.
 It groups observations by authenticated speaker, not by display name or wording.
 This does not identify an anonymous speaker or provide per-user access controls
 within a shared workspace.
+
+In multi-speaker context, supported personal facts carry speaker labels.
+Unresolved personal claims can be omitted, and read-only fact sharing does
+not grant speaker lookup. A conclusion and its approved memory remain
+separate evidence records but count once in the summary for that speaker.
+Legacy native mirrors that cannot be matched exactly after a removal stay
+inspectable with `mirror_pending` and are withheld from automatic prefetch.
+Review the original entry before archiving a stale copy by ID.
 
 The first open creates a derived retirement index and populates it from existing
 history. Subsequent lookups check indexed keys rather than a fixed retirement

@@ -46,10 +46,8 @@ def _bound(limit, default=24):
     return max(1, min(int(limit or default), _MAX))
 
 
-def _attributed(content, authors):
-    if not authors:
-        return content
-    return f"[Speaker: {', '.join(json.dumps(a) for a in authors)}] {content}"
+def _personal(content):
+    return bool(re.search(r"\b(?:my|mine|i|me|the user|you|your)\b", content, re.I))
 
 
 def _verified(row):
@@ -538,10 +536,37 @@ class ReasoningMixin:
             elif not (meta.get("manual_review") or meta.get("pending_review")) and (meta.get("proposal_id") or row.get("source") in {"review_queue", "triage_review_queue", "dream_cycle"}):
                 continue
             policy = getattr(self, "_access_policy", None)
-            if policy and not policy.admin and namespace in policy.read_only_namespaces and _legacy()._memory_warning(row):
-                continue  # Shared fact-only views strip metadata, including warnings.
+            if policy and not policy.admin and namespace in policy.read_only_namespaces:
+                # Fact-only grants cannot disclose the provenance needed to
+                # disambiguate a personal statement, even via a rendered line.
+                if _legacy()._memory_warning(row) or _personal(row['content']):
+                    continue
             result.append(row)
         return result
+
+    def search_context_memories(self, query, namespace="default", limit=8):
+        namespace = self._reason_namespace(namespace)
+        return self._context_memories(query, namespace, limit)[0]
+
+    def _context_memories(self, query, namespace, limit, *, has_conclusions=False):
+        """Return prompt-safe rows and the same speaker decision for conclusions."""
+        rows = self.search_memories(query, namespace, limit, update_usage=False)
+        policy = getattr(self, '_access_policy', None)
+        if policy and not policy.admin and namespace in policy.read_only_namespaces:
+            return rows, False  # Never attach speaker identities to shared facts.
+        if not has_conclusions and not any(_personal(r['content']) or _meta(r).get('premises') for r in rows):
+            return rows, False
+        if not self._multiple_speakers(namespace):
+            return rows, False
+        result = []
+        for row in rows:
+            speaker = self._claim_author(row)
+            if speaker:
+                row = {**row, 'attribution': {'author_ids': [speaker]}}
+            elif _personal(row['content']):
+                continue
+            result.append(row)
+        return result, True
 
     def search_messages(self, query, namespace="default", limit=8):
         namespace = self._reason_namespace(namespace)
@@ -578,21 +603,25 @@ class ReasoningMixin:
         ranked = [{**legacy._format_reasoned_item(r), "attribution": _meta(r)["attribution"]} for r in rows]
         ranked.sort(key=lambda r: (not r["review_required"], r["rank"], r["id"]), reverse=True)
         ranked = ranked[:limit]
-        memories = self.search_memories(query, namespace, limit, update_usage=False)
+        memories, shared = self._context_memories(query, namespace, limit, has_conclusions=bool(ranked))
         messages = self.search_messages(query, namespace, min(5, limit))
         turns = self.search_turns(query, namespace, min(5, limit))
-        shared = self._multiple_speakers(namespace) if ranked or memories else False
-        known = [_attributed(r["content"], r["attribution"]["author_ids"]) if shared else r["content"] for r in ranked
-                 if not r["review_required"] and r["certainty"] in {"explicit", "deductive"}]
-        for memory in memories:
-            if not legacy._memory_warning(memory):
-                speaker = self._claim_author(memory) if shared else None
-                known.append(_attributed(memory["content"], [speaker] if speaker else []))
+        # Approval creates both a conclusion and a durable memory. Keep both
+        # evidence records, but budget the fact only once per speaker.
+        known = {}
+        claims = [r for r in ranked if not r['review_required'] and r['certainty'] in {'explicit', 'deductive'}]
+        claims.extend(m for m in memories if not legacy._memory_warning(m))
+        for row in claims:
+            authors = tuple(row.get('attribution', {}).get('author_ids', []))
+            if shared and len(authors) != 1 and _personal(row['content']):
+                continue
+            key = (authors if shared else (), _key(row['content']))
+            known.setdefault(key, legacy._context_content(row) if shared else row['content'])
         caveats = [("Review required: " if r["review_required"] else "") + r["caveats"] for r in ranked][:limit]
         if self._retired_evidence(namespace)[2]:
             caveats.insert(0, 'Retirement index incomplete; recall paused until repair.')
         return {"namespace": namespace, "query": query, "read_only": True, "ranked_context": ranked,
-                "what_we_know": known[:limit], "why": [r["support_summary"] for r in ranked if not r["review_required"]][:limit],
+                "what_we_know": list(known.values())[:limit], "why": [r["support_summary"] for r in ranked if not r["review_required"]][:limit],
                 "caveats": caveats[:limit],
                 "evidence": [{"conclusion_id": r["id"], **p} for r in ranked for p in r["evidence"]][:max(limit*2, 6)],
                 "memories": memories, "messages": messages, "turns": turns}
@@ -679,7 +708,7 @@ class ReasoningMixin:
                         selected.append(row)
                         if len(selected) == limit:
                             break
-            content = "\n".join("- " + _attributed(r["content"], _meta(r)["attribution"]["author_ids"])
+            content = "\n".join("- " + _legacy()._context_content({**r, 'attribution': _meta(r)['attribution']})
                                 for r in selected) or "No verified active conclusions yet."
             from .security import memory_guard
             if memory_guard(content, namespace=namespace, memory_type="fact").get("quarantine"):

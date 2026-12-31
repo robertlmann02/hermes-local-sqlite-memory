@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.1.3
+
+- Keep forgotten evidence out of recall after scoped recovery and preserve pending corrections in active-only transfers.
+- Preview legacy evidence problems without changing the source. Administrators can create a repaired recovery copy.
+- Recognize replayed structured events, reconcile eligible legacy receipts and normalize native memory line endings.
+- Attribute personal claims to their supported speakers and avoid repeating the same fact in automatic context.
+
 ## 1.1.2
 
 - Refuse scoped restores that would detach protected evidence. Rehearse the

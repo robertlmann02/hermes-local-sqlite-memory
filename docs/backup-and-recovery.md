@@ -36,7 +36,11 @@ set `dry_run: true` explicitly for scoped tool previews, since scoped tool
 restore retains its apply default. The trusted library accepts a valid full
 logical snapshot into an empty database; a populated target requires `full=True`.
 
-For recovery, keep history and use a new bundle directory. Mann Memory 1.1.2
+An active-only transfer is for moving current records. Pending corrections stay pending; it is not a recovery archive. A normal scoped export can omit protected records and dependent conversation copies to keep forgotten information out of recall. For a complete recovery copy, use authorized administrator access with history and the intended scope. Rehearse recovery in a separate profile before replacing any data.
+
+Upgrading an older store? Start with the [read-only evidence check](legacy-recovery.md). Repair creates a separate copy and does not rewrite the original database.
+
+For recovery, keep history and use a new bundle directory. Mann Memory 1.1.3
 rehearses the rollback snapshot during preview. If replacing a record would
 break a protected citation, both preview and apply refuse the operation. Keep
 the original and rehearse in a disposable copy of the target. After recovery,

@@ -190,8 +190,25 @@ def mann_memory_command(args):
         print("Usage: hermes mann_memory {status|search|remember|review|memories|forget|dream|cleanup|conclusion|extract|reason|triage|portability}")
 
 
-def register_cli(subparser) -> None:
+def _legacy_recovery(args):
+    # Never initialize the provider on an offline source, even for preview.
+    from .compatibility import legacy_recovery
+    if _CLI_OPTIONS.get() is not args or args.database is None:
+        raise PermissionError("explicit standalone database required")
+    report = legacy_recovery(args.database, admin=args.admin, apply=args.apply, output=args.output)
+    _print(report)
+    if report['blocked']:
+        _CLI_FAILED.set(True)
+
+
+def register_cli(subparser, *, standalone=False) -> None:
     subs = subparser.add_subparsers(dest="mann_memory_command")
+    if standalone:
+        recovery = subs.add_parser('legacy-recovery', allow_abbrev=False,
+                                   help='Inspect a closed legacy database; admin only')
+        recovery.add_argument('--apply', action='store_true', help='Publish a repaired full backup')
+        recovery.add_argument('--output', type=Path, help='New backup path; requires --apply')
+        recovery.set_defaults(func=_legacy_recovery)
 
     status = subs.add_parser("status", help="Show Mann Memory status and authorized record counts")
     status.set_defaults(func=mann_memory_command)
@@ -348,7 +365,7 @@ def main(argv=None) -> int:
                         help="Selected Hermes home (no gateway is started)")
     parser.add_argument("--database", type=Path, default=None, help="Explicit operator-selected SQLite database")
     parser.add_argument("--admin", action="store_true", help="Explicit trusted OS-operator administration")
-    register_cli(parser)
+    register_cli(parser, standalone=True)
     args = parser.parse_args(argv)
     if not args.mann_memory_command:
         parser.print_help()

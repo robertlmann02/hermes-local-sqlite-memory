@@ -232,6 +232,26 @@ class PortabilityMixin:
                 and any(counts[name] for name in ("messages", "turns", "representations"))):
             raise ValueError("legacy active-only conversations require re-export with retirement filtering")
 
+    def _export_filter(self, conn, namespace, include_archived):
+        if include_archived:
+            if self._transfer_admin():
+                return None
+            # A scoped history may omit a protected retirement owner. In that
+            # case apply source suppression to live rows and their dependents:
+            # dropping a dependency can itself remove another tombstone. Never
+            # reuse the preliminary cache after narrowing the export.
+            cache = {}
+            scanned = 0
+            for table in ('memories', 'conclusions'):
+                for row in conn.execute(f"SELECT * FROM {table} WHERE namespace=? AND status!='active'", (namespace,)):
+                    scanned += 1
+                    if scanned > MAX_ROWS:
+                        raise ValueError('transfer exceeds resource limit')
+                    if not self._export_row_safe(conn, table, row, namespace, True, cache):
+                        return self._active_filter(conn)
+            return None
+        return self._active_filter(conn)
+
     @staticmethod
     def _active_filter(conn):
         # Borrow the source transaction. A second connection would both contend
@@ -251,6 +271,12 @@ class PortabilityMixin:
 
         def blocked(table, row):
             retired = index(row["namespace"])
+            if table in ('memories', 'conclusions') and row['status'] != 'active':
+                # History owners match their own text. Still check their guard
+                # and recursively enforce every reference in _export_row_safe.
+                return False
+            if table == 'memories':
+                return ('memory', row['id']) in retired or retired.memory_blocked(row)
             if table == "representations":
                 # Older summaries may not record every contributing premise.
                 return bool(conn.execute("SELECT 1 FROM retirement_keys WHERE namespace=? LIMIT 1", (row["namespace"],)).fetchone())
@@ -354,7 +380,7 @@ class PortabilityMixin:
         total_bytes = len(encoded_header)
         digest = hashlib.sha256()
         counts, excluded, scanned, cache = {}, 0, 0, {}
-        blocked = None if include_archived else self._active_filter(conn)
+        blocked = self._export_filter(conn, namespace, include_archived)
         for table in TABLES:
             where, params = [], []
             if namespace:
@@ -952,7 +978,7 @@ class PortabilityMixin:
             page_size = conn.execute("PRAGMA page_size").fetchone()[0]
             conn.execute(f"PRAGMA max_page_count={MAX_BYTES // page_size}")
             copied, scanned, cache = 0, 0, {}
-            blocked = None if include_archived else self._active_filter(source)
+            blocked = self._export_filter(source, namespace, include_archived)
             for table in TABLES:
                 conn.execute(f"DELETE FROM {table}")
                 where, params = [], []
